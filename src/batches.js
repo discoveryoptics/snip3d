@@ -62,17 +62,15 @@ export function createBatches(scene, objects, draw) {
   if (candidates.length < 48 && !dense) return
   for (const o of candidates) {
     const kind = o.userData.node.material
-    if (materials[kind][2] < 1) continue
+    if (materials[kind].opacity < 1) continue
     if (!groups.has(kind)) groups.set(kind, [])
     groups.get(kind).push(o)
   }
   function build({ shapes, instances }, low) {
     const verts = shapes.reduce((sum, g) => sum + g.attributes.position.count, 0)
     const count = shapes.reduce((sum, g) => sum + g.index.count, 0)
-    const [metalness, roughness] = materials[instances[0].object.userData.node.material]
-    const material = new T.MeshStandardMaterial({
-      metalness,
-      roughness,
+    const material = new T.MeshPhysicalMaterial({
+      ...materials[instances[0].object.userData.node.material],
       side: T.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: 1,

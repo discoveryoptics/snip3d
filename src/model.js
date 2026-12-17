@@ -1,12 +1,12 @@
 import * as T from 'three'
 
 export const materials = {
-  拉丝金属: [0.76, 0.32, 1],
-  磨砂塑料: [0.06, 0.64, 1],
-  半透明玻璃: [0.2, 0.14, 0.36],
-  橡胶: [0, 0.94, 1],
+  拉丝金属: { metalness: 0.76, roughness: 0.25, specularIntensity: 1, ior: 1.5, opacity: 1 },
+  磨砂塑料: { metalness: 0, roughness: 0.4, specularIntensity: 0.95, ior: 1.58, opacity: 1 },
+  半透明玻璃: { metalness: 0, roughness: 0.065, specularIntensity: 1, ior: 1.7, opacity: 0.36 },
+  橡胶: { metalness: 0, roughness: 0.96, specularIntensity: 0.1, ior: 1.5, opacity: 1 },
 }
-export const opacityOf = (node) => node.opacity ?? materials[node.material][2]
+export const opacityOf = (node) => node.opacity ?? materials[node.material].opacity
 export const parts = (nodes) => nodes.filter((n) => n.mesh != null)
 export const fmt = (n) => n.toLocaleString('en-US')
 export const faceKey = (id, f) => id + ':' + f

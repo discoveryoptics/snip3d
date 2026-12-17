@@ -1,4 +1,4 @@
-import { Vector3, Color, Group, Mesh, MeshStandardMaterial } from 'three'
+import { Vector3, Color, Group, Mesh, MeshPhysicalMaterial } from 'three'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import { MeshoptEncoder } from 'meshoptimizer'
@@ -29,14 +29,12 @@ export async function exportModel(format, model, nodes, objects, compress, hiera
     return groups.get(id)
   }
   for (const n of visible) {
-    const [metalness, roughness] = materials[n.material]
     const opacity = opacityOf(n)
     const o = new Mesh(
       objects.get(n.id).geometry,
-      new MeshStandardMaterial({
+      new MeshPhysicalMaterial({
+        ...materials[n.material],
         color: new Color(n.color),
-        metalness,
-        roughness,
         opacity,
         transparent: opacity < 1,
       }),

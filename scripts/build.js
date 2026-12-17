@@ -12,6 +12,7 @@ const read = (path) => readFileSync(path, 'utf8')
 const write = (path, data) => writeFileSync('web/' + path, data)
 const config = {
   bundle: true,
+  loader: { '.svg': 'dataurl' },
   minify: true,
   target: 'es2022',
   define: { 'process.env.NODE_ENV': '"production"' },

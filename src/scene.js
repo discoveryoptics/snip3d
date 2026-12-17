@@ -3,14 +3,16 @@ import { createSectionGuide, sectionPlanes } from './section.js'
 import { createBatches } from './batches'
 import * as T from 'three'
 import { FreeOrbitControls } from './free-orbit.js'
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { createLighting } from './lighting.js'
+import { createViewAxes } from './view-axes.js'
 import { geometry, materials, opacityOf, parts, boundaries, faceAt, faceKey } from './model'
 
 const V = T.Vector3
 const sizeOf = (box) => box.getSize(new V()).length() || 1
 const dispose = (o) => {
   o.geometry?.dispose()
-  o.material?.dispose()
+  const material = o.userData.surface ?? o.material
+  material?.dispose()
 }
 
 export function createScene(host, model, onPick, onStats, onView = () => {}) {
@@ -18,6 +20,7 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
   const canvas = renderer.domElement
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
   host.append(canvas)
+  const axes = model.source ? createViewAxes(host) : null
   const scene = new T.Scene()
   let guide
   let camera = new T.OrthographicCamera(),
@@ -26,16 +29,43 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
   camera.up.set(0, 0, 1)
   const controls = new FreeOrbitControls(camera, canvas)
   controls.zoomToCursor = true
-  const room = new RoomEnvironment(),
-    gen = new T.PMREMGenerator(renderer)
-  const env = gen.fromScene(room, 0.04)
-  scene.environment = env.texture
-  room.dispose()
-  gen.dispose()
-  scene.add(new T.HemisphereLight(0xffffff, 0x9199ae, 1.25))
-  const key = new T.DirectionalLight(0xffffff, 1.7)
-  key.position.set(3, -4, 6)
-  scene.add(key)
+  const lighting = createLighting(renderer, scene)
+  const gridFills = new Map()
+  function gridFill(color) {
+    // Write the nearest surface's premultiplied RGBA once. Accumulating
+    // alpha per part would turn a deep assembly opaque.
+    if (!gridFills.has(color))
+      gridFills.set(
+        color,
+        new T.MeshBasicMaterial({
+          color: color || '#a5b3c6',
+          opacity: color ? 0.5 : 0.14,
+          blending: T.NoBlending,
+          premultipliedAlpha: true,
+          side: T.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: 1,
+          polygonOffsetUnits: 1,
+        }),
+      )
+    return gridFills.get(color)
+  }
+  function gridEdges(geometry, hidden) {
+    // Cap opacity even where many internal edges overlap.
+    return new T.Mesh(
+      geometry,
+      new T.MeshBasicMaterial({
+        wireframe: true,
+        transparent: true,
+        opacity: hidden ? 0.29 : 0.79,
+        depthWrite: false,
+        depthFunc: hidden ? T.GreaterDepth : T.LessEqualDepth,
+        premultipliedAlpha: true,
+        blending: T.CustomBlending,
+        blendEquation: T.MaxEquation,
+      }),
+    )
+  }
   const objects = new Map(),
     bounds = new T.Box3()
   let state,
@@ -48,7 +78,10 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
     stats = ''
   bindNavigation(controls, () => ({ inputMode: state?.inputMode, preview: !model.source }))
   function render() {
+    if (state.mode !== '网格') lighting.update(state.lighting, camera, bounds, controls.target)
+    guide?.fit(camera)
     renderer.render(scene, camera)
+    axes?.update(camera)
     const { calls, triangles } = renderer.info.render
     const id = calls + '-' + triangles
     if (stats !== id) {
@@ -195,9 +228,6 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
     guide?.update(bounds, renderer.clippingPlanes, state.clipHandle)
     for (const [id, o] of objects) {
       const { node } = o.userData
-      const mat = o.material,
-        [metalness, roughness] = materials[node.material]
-      const opacity = selected.has(id) && state.opacity != null ? state.opacity : opacityOf(node)
       const mark = candidates?.has(id)
       o.visible = !hidden.has(id) || (trim === '去隐' && mark)
       const highlight = mark
@@ -209,29 +239,39 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
           : selected.has(id) && !faces.size
             ? '#41edb6'
             : null
-      mat.color.set(highlight || node.color)
-      mat.emissive.set(highlight || 0)
-      mat.emissiveIntensity = mark ? 0.36 : 0.13
-      mat.metalness = highlight ? 0.3 : metalness
-      mat.roughness = roughness
-      mat.opacity = mark ? 0.46 : hover?.has(id) ? Math.min(0.78, opacity) : opacity
-      mat.transparent = mat.opacity < 1
-      mat.depthWrite = !mat.transparent
-      batches?.paint(o, mat.transparent || !!highlight || selected.has(id) || mode !== '材质')
+      if (mode === '网格') {
+        o.material = gridFill(highlight)
+        batches?.paint(o, true)
+      } else {
+        const mat = o.userData.surface
+        o.material = mat
+        const opacity = selected.has(id) && state.opacity != null ? state.opacity : opacityOf(node)
+        // Tint selection without replacing the material being edited.
+        mat.color.set(mark ? highlight : node.color)
+        mat.emissive.set(highlight || 0)
+        if (highlight && !mark) mat.color.lerp(mat.emissive, hover?.has(id) ? 0.32 : 0.18)
+        mat.emissiveIntensity = mark ? 0.36 : 0.055
+        mat.opacity = mark ? 0.46 : hover?.has(id) ? Math.min(0.78, opacity) : opacity
+        mat.transparent = mat.opacity < 1
+        mat.depthWrite = !mat.transparent
+        batches?.paint(o, mat.transparent || !!highlight || selected.has(id) || mode !== '材质')
+      }
       if (mode === '网格' && !o.userData.wire) {
-        const wire = new T.Mesh(
-          o.geometry,
-          new T.MeshBasicMaterial({
-            wireframe: true,
-            color: 0x14212e,
-            transparent: true,
-            opacity: 0.65,
-          }),
-        )
+        const wire = gridEdges(o.geometry, false)
+        wire.add(gridEdges(o.geometry, true))
         o.userData.wire = wire
         o.add(wire)
       }
-      if (o.userData.wire) o.userData.wire.visible = mode === '网格'
+      const wire = o.userData.wire
+      if (wire) {
+        wire.visible = mode === '网格'
+        if (wire.visible) {
+          wire.material.color.set(highlight || 0xc4d3e2)
+          const internal = wire.children[0].material
+          internal.color.set(highlight || 0x93aac4)
+          internal.opacity = highlight ? 0.62 : 0.29
+        }
+      }
       if (mode === '线框' && !o.userData.lines) {
         const lines = new T.LineSegments(
           boundaries(o.geometry),
@@ -260,6 +300,11 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
             g,
             new T.MeshBasicMaterial({
               color: 0xffaa42,
+              ...(mode === '网格' && {
+                opacity: 0.55,
+                premultipliedAlpha: true,
+                blending: T.NoBlending,
+              }),
               side: T.DoubleSide,
               polygonOffset: true,
               polygonOffsetFactor: -1,
@@ -276,6 +321,8 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
   function update(next) {
     const first = !state
     let rebuild = first
+    if (first || state.mode !== next.mode)
+      canvas.setAttribute('aria-label', (model.name || '导入预览') + ' · ' + next.mode + '视图')
     state = next
     canvas.style.cursor = !model.source ? 'grab' : state.tool === '框选' ? 'crosshair' : 'default'
     controls.touches.ONE = state.tool === '框选' ? -1 : T.TOUCH.ROTATE
@@ -294,17 +341,20 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
         const g = geometry(model, node)
         obj = new T.Mesh(
           g,
-          new T.MeshStandardMaterial({
+          new T.MeshPhysicalMaterial({
             side: T.DoubleSide,
             polygonOffset: true,
             polygonOffsetFactor: 1,
             polygonOffsetUnits: 1,
           }),
         )
+        obj.userData.surface = obj.material
         bounds.union(g.boundingBox)
         scene.add(obj)
         objects.set(node.id, obj)
       }
+      if (obj.userData.node?.material !== node.material)
+        obj.userData.surface.setValues(materials[node.material])
       obj.userData.node = node
       if (!model.source && state.drawCount != null) obj.geometry.setDrawRange(0, state.drawCount)
     }
@@ -481,8 +531,10 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
       observer.disconnect()
       controls.dispose()
       scene.traverse(dispose)
-      env.dispose()
+      for (const fill of gridFills.values()) fill.dispose()
+      lighting.dispose()
       renderer.dispose()
+      axes?.svg.remove()
       canvas.remove()
       box.remove()
     },

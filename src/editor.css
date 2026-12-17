@@ -16,8 +16,9 @@
 .editor .brand {
   font-size: 18px;
 }
-.editor .brand svg {
+.editor .brand img {
   width: 25px;
+  height: auto;
 }
 .editor .brand span,
 .mobile {
@@ -75,6 +76,45 @@
   position: absolute;
   inset: 0;
   touch-action: none;
+}
+.canvas {
+  container: model-view / inline-size;
+}
+.view-axes {
+  position: absolute;
+  inset-inline-start: 10px;
+  inset-block-end: 14px;
+  inline-size: 112px;
+  pointer-events: none;
+  user-select: none;
+  font:
+    700 13px system-ui,
+    sans-serif;
+  filter: drop-shadow(0 1px 2px #000e) drop-shadow(0 0 1px #000);
+}
+@container model-view (width < 690px) {
+  .view-axes {
+    inline-size: 88px;
+    inset-inline-start: 6px;
+    font-size: 15px;
+  }
+}
+@container model-view (width < 500px) {
+  .view-axes {
+    inline-size: 78px;
+    inset-inline-start: 4px;
+    font-size: 16px;
+  }
+}
+@container model-view (width < 450px) {
+  .view-axes {
+    inset-block-end: 86px;
+  }
+}
+@container model-view (width < 386px) {
+  .view-axes {
+    inset-block-end: 148px;
+  }
 }
 .marquee {
   position: absolute;
@@ -210,13 +250,16 @@ aside .search {
   font-size: 12px;
 }
 .tree,
-.inspect {
+.inspect,
+.history-panel {
   overflow: auto;
-  flex: 1;
+  overscroll-behavior: contain;
+  min-block-size: 0;
   scrollbar-width: thin;
   scrollbar-color: #464b54 transparent;
 }
 .tree {
+  flex: 1;
   padding: 0 6px;
 }
 .tree + .bar {
@@ -278,6 +321,10 @@ aside .search {
   padding: 22px 17px;
   font-size: 13px;
 }
+.inspect {
+  flex: 0 1 auto;
+  scrollbar-gutter: stable;
+}
 .inspect fieldset {
   padding: 14px;
   border: 0;
@@ -314,10 +361,38 @@ aside .search {
 .editor button.danger {
   color: #f19494;
 }
+.history-panel {
+  position: relative;
+  flex: 0 0 auto;
+  border-block-start: 1px solid var(--line);
+}
+.history-panel[open] {
+  flex: 1 0 108px;
+}
+.history-panel summary {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  list-style: none;
+  background: var(--panel);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  outline-offset: -3px;
+}
+.history-panel summary::-webkit-details-marker {
+  display: none;
+}
+.history-panel summary:hover {
+  background: #222931;
+}
+.history-panel:not([open]) summary strong svg:first-child {
+  rotate: -90deg;
+}
 .history {
   padding: 10px;
 }
 .history button {
+  transition: none;
   width: 100%;
   justify-content: flex-start;
   padding: 9px;
@@ -325,9 +400,12 @@ aside .search {
 }
 .history span {
   opacity: 0.55;
-  width: 16px;
+  min-inline-size: 16px;
+  font-variant-numeric: tabular-nums;
 }
 .export {
+  flex: none;
+  margin-block-start: auto;
   padding: 15px;
   display: grid;
   gap: 14px;
@@ -475,10 +553,45 @@ aside .search {
     display: none;
   }
 }
-.toptools .views {
+.toptools .view-options {
   position: absolute;
   left: 0;
   top: 42px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lighting {
+  display: flex;
+  align-items: center;
+  min-block-size: 36px;
+  padding-inline: 9px 5px;
+  gap: 4px;
+  color: #c5ccd6;
+  background: #101318ed;
+  border: 1px solid #353b44;
+  border-radius: 9px;
+  pointer-events: auto;
+}
+.lighting select {
+  color: inherit;
+  background: #101318;
+  border: none;
+  padding: 5px 0;
+  font-size: 12px;
+  cursor: pointer;
+}
+.lighting:has(select:disabled) {
+  opacity: 0.55;
+}
+.lighting select:disabled {
+  cursor: default;
+}
+.lighting:not(:has(select:disabled)):hover,
+.lighting:focus-within {
+  color: var(--accent);
+}
+.views {
   gap: 1px;
 }
 .views button {
@@ -542,14 +655,14 @@ aside .search {
   cursor: pointer;
 }
 @media (max-width: 950px) {
-  .editor.left .views,
-  .editor.right .views {
+  .editor.left .view-options,
+  .editor.right .view-options {
     display: none;
   }
-  .toptools .views {
+  .toptools .view-options {
     left: 42px;
   }
-  .viewport:has(.compact-preview .preview-bar) .views {
+  .viewport:has(.compact-preview .preview-bar) .view-options {
     display: none;
   }
 }
@@ -561,7 +674,7 @@ aside .search {
   .toptools > .row {
     gap: 2px;
   }
-  .toptools .views {
+  .toptools .view-options {
     left: 0;
   }
   .toptools > .row > .switch button {
@@ -673,5 +786,42 @@ aside .search {
   }
   .background-options {
     gap: 5px;
+  }
+}
+
+@media (min-width: 951px) and (max-width: 1070px), (max-width: 420px) {
+  .lighting {
+    position: relative;
+    inline-size: 47px;
+  }
+  .lighting select {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    opacity: 0;
+  }
+  .lighting::after {
+    content: '';
+    border: 4px solid transparent;
+    border-top-color: currentColor;
+    margin-top: 5px;
+  }
+  .lighting:focus-within {
+    outline: 2px solid var(--accent);
+  }
+}
+@media (max-height: 460px) {
+  .export {
+    padding: 8px;
+    gap: 6px;
+  }
+  .history-panel[open] {
+    flex-basis: 88px;
+  }
+  .history-panel summary {
+    min-height: 36px;
+  }
+  .history {
+    padding: 4px;
   }
 }

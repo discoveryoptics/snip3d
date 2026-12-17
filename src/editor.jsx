@@ -19,6 +19,7 @@ import {
   Download,
   History,
   SlidersHorizontal,
+  Sun,
   CircleHelp,
   Shell,
   Boxes,
@@ -31,6 +32,7 @@ import {
   ArrowLeft,
   FolderPlus,
 } from 'lucide-react'
+import { usePreference } from './preferences'
 import { BackgroundPicker, useImageUrl } from './background'
 import { Brand } from './main'
 import { views, navigationKey } from './navigation'
@@ -67,6 +69,66 @@ function Icon({ label, icon: Symbol, active, ...props }) {
     </button>
   )
 }
+function HistoryPanel({ history, locked, jump }) {
+  const [visibility, setVisibility] = usePreference('history', ['open', 'closed'])
+  const expanded = visibility === 'open'
+  const panel = useRef()
+  useLayoutEffect(() => {
+    const list = panel.current
+    if (!expanded) return
+    const header = list.querySelector('summary')
+    const current = list.querySelector('[aria-current="step"]')
+    function reveal() {
+      if (!list.open || !list.clientHeight) return
+      // Only move the history list, never the property form or the page.
+      const row = current.getBoundingClientRect()
+      const above = row.top - header.getBoundingClientRect().bottom
+      const below = row.bottom - list.getBoundingClientRect().bottom
+      if (above < 0) list.scrollTop += Math.floor(above)
+      else if (below > 0) list.scrollTop += Math.ceil(below)
+    }
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [history.at, expanded])
+  return (
+    <details
+      className="history-panel"
+      ref={panel}
+      open={expanded}
+      onToggle={(e) => {
+        if (e.currentTarget.open !== expanded) setVisibility(e.currentTarget.open ? 'open' : 'closed')
+      }}
+    >
+      <summary className="bar">
+        <strong>
+          <ChevronDown aria-hidden="true" />
+          <History aria-hidden="true" />
+          操作历史
+        </strong>
+        <small>
+          {history.at + 1} / {history.steps.length}
+        </small>
+      </summary>
+      <div className="history">
+        {history.steps.map((s, i) => (
+          <button
+            key={i}
+            disabled={locked}
+            aria-current={i === history.at ? 'step' : undefined}
+            className={i === history.at ? 'on' : ''}
+            onClick={() => jump(i)}
+          >
+            <span>{i + 1}</span>
+            {s.title}
+          </button>
+        ))}
+      </div>
+    </details>
+  )
+}
+
 const actions = [
   ['留壳', Shell],
   ['去壳', Boxes],
@@ -86,6 +148,8 @@ export function Editor({
   guide,
   background,
   changeBackground,
+  lighting,
+  setLighting,
 }) {
   const imageUrl = useImageUrl(background.file)
   const [history, setHistory] = useState(initial),
@@ -96,24 +160,10 @@ export function Editor({
     [threshold, setThreshold] = useState(6)
   const [standard, setStandard] = useState(6),
     [perspective, setPerspective] = useState(false)
-  const [inputMode, setInputMode] = useState(() => {
-    try {
-      const saved = localStorage.getItem('snip3d.navigation')
-      if (saved === 'trackpad' || saved === 'mouse') return saved
-    } catch {
-      /* Storage is optional in local file mode. */
-    }
-    return 'auto'
-  })
+  const [inputMode, setInputMode] = usePreference('navigation', ['auto', 'trackpad', 'mouse'])
   function changeDevice(e) {
-    const mode = e.target.value
-    setInputMode(mode)
+    setInputMode(e.target.value)
     e.target.blur()
-    try {
-      localStorage.setItem('snip3d.navigation', mode)
-    } catch {
-      /* Only apply to this session. */
-    }
   }
   const [opacity, setOpacity] = useState(null)
   const sliding = useRef(false),
@@ -125,6 +175,10 @@ export function Editor({
   function closeClip() {
     setClipHandle(null)
     setClip(null)
+  }
+  function releaseClip(index) {
+    // The previous slider blurs *after* the next slider's pointerdown.
+    setClipHandle((active) => (active === index ? null : active))
   }
   useEffect(() => {
     if (clipHandle == null) return
@@ -278,9 +332,24 @@ export function Editor({
       nodes,
       tool,
       inputMode,
+      lighting,
       opacity,
     })
-  }, [selection, mode, faces, preview, trim, hidden, clip, clipHandle, nodes, tool, inputMode, opacity])
+  }, [
+    selection,
+    mode,
+    faces,
+    preview,
+    trim,
+    hidden,
+    clip,
+    clipHandle,
+    nodes,
+    tool,
+    inputMode,
+    lighting,
+    opacity,
+  ])
 
   async function persist() {
     if (!view.current) return
@@ -815,20 +884,51 @@ export function Editor({
                 changeBackground={changeBackground}
               />
             </div>
-            <div role="group" aria-label="标准视角" className="switch views">
-              {views.map(([name, , , key], i) => (
-                <button
-                  key={name}
-                  type="button"
-                  aria-label={name + '图'}
-                  aria-pressed={standard === i && !perspective}
-                  title={name + '图 · ' + key}
-                  className={standard === i && !perspective ? 'on' : ''}
-                  onClick={() => view.current.fit(i)}
+            <div className="view-options">
+              <div role="group" aria-label="标准视角" className="switch views">
+                {views.map(([name, , , key], i) => (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-label={name + '图'}
+                    aria-pressed={standard === i && !perspective}
+                    title={name + '图 · ' + key}
+                    className={standard === i && !perspective ? 'on' : ''}
+                    onClick={() => view.current.fit(i)}
+                  >
+                    {i === 6 ? <Box size={15} /> : name[0]}
+                  </button>
+                ))}
+              </div>
+              <label
+                className="lighting"
+                title={
+                  mode === '网格'
+                    ? '网格视图不使用材质光照'
+                    : {
+                        snip3d: 'Snip3D · 默认光照',
+                        blender: 'Blender · 灯光跟随视角',
+                        fusion: 'Autodesk Fusion · 固定摄影棚环境光',
+                        moonlight: '月光森林 · 银色月光透过枝叶投下斑驳光影',
+                      }[lighting]
+                }
+              >
+                <Sun size={16} aria-hidden="true" />
+                <select
+                  aria-label="光照"
+                  disabled={mode === '网格'}
+                  value={lighting}
+                  onChange={(e) => {
+                    setLighting(e.target.value)
+                    e.target.blur()
+                  }}
                 >
-                  {i === 6 ? <Box size={15} /> : name[0]}
-                </button>
-              ))}
+                  <option value="snip3d">Snip3D</option>
+                  <option value="blender">Blender</option>
+                  <option value="fusion">Autodesk Fusion</option>
+                  <option value="moonlight">月光森林</option>
+                </select>
+              </label>
             </div>
             <div className="budget">
               <span
@@ -866,6 +966,9 @@ export function Editor({
                       key={j}
                       aria-label={a + (j < 3 ? '下限' : '上限')}
                       type="range"
+                      min="0"
+                      max="100"
+                      step="1"
                       value={clip[j]}
                       aria-valuetext={clip[j] + '%'}
                       style={{ accentColor: axisColors[i] }}
@@ -874,14 +977,16 @@ export function Editor({
                         e.currentTarget.setPointerCapture(e.pointerId)
                         setClipHandle(j)
                       }}
-                      onPointerUp={() => setClipHandle(null)}
-                      onPointerCancel={() => setClipHandle(null)}
-                      onLostPointerCapture={() => setClipHandle(null)}
+                      onPointerUp={() => releaseClip(j)}
+                      onPointerCancel={() => releaseClip(j)}
+                      onLostPointerCapture={() => releaseClip(j)}
                       onKeyDown={(e) => {
                         if (/^(Arrow|Page|Home|End)/.test(e.key)) setClipHandle(j)
                       }}
-                      onKeyUp={() => setClipHandle(null)}
-                      onBlur={() => setClipHandle(null)}
+                      onKeyUp={(e) => {
+                        if (/^(Arrow|Page|Home|End)/.test(e.key)) releaseClip(j)
+                      }}
+                      onBlur={() => releaseClip(j)}
                       onChange={(e) => {
                         const value = +e.target.value,
                           next = clip.slice()
@@ -985,7 +1090,7 @@ export function Editor({
                     <button>批量重命名</button>
                   </form>
                 )}
-                {chosen.length > 0 && (
+                {chosen.length > 0 && mode !== '网格' && (
                   <>
                     <label>
                       颜色
@@ -1053,34 +1158,18 @@ export function Editor({
                         }}
                       />
                     </div>
-                    <button className="danger" onClick={() => remove(selected)}>
-                      <Trash2 size={15} />
-                      删除选中
-                    </button>
                   </>
+                )}
+                {chosen.length > 0 && (
+                  <button className="danger" onClick={() => remove(selected)}>
+                    <Trash2 size={15} />
+                    删除选中
+                  </button>
                 )}
               </fieldset>
             )}
-            <div className="bar">
-              <strong>
-                <History />
-                操作历史
-              </strong>
-            </div>
-            <div className="history">
-              {history.steps.map((s, i) => (
-                <button
-                  key={i}
-                  disabled={locked}
-                  className={i === history.at ? 'on' : ''}
-                  onClick={() => jump(i)}
-                >
-                  <span>{i + 1}</span>
-                  {s.title}
-                </button>
-              ))}
-            </div>
           </div>
+          <HistoryPanel history={history} locked={locked} jump={jump} />
           <div className="export">
             <div className="switch">
               {['GLB', 'STEP', 'STL'].map((f) => (

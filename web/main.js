@@ -1,1 +1,1 @@
-import{J as a}from"./chunk-S5RMX3NW.js";import"./chunk-B2JPT34E.js";export{a as Brand};
+import{L as a}from"./chunk-KZ3DZY5F.js";import"./chunk-O54S7I45.js";export{a as Brand};

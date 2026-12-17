@@ -73,7 +73,8 @@ input[type='range'],
 input[type='checkbox'] {
   accent-color: var(--accent);
 }
-svg {
+svg,
+.brand img {
   flex: none;
 }
 button svg:not([width]) {

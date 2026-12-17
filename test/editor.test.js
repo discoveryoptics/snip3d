@@ -4,7 +4,16 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'meshoptimizer'
-import { geometry, structure, commit, faceAt, parts, treeIndex, boundaries } from '../src/model.js'
+import {
+  geometry,
+  structure,
+  commit,
+  faceAt,
+  parts,
+  treeIndex,
+  boundaries,
+  materials,
+} from '../src/model.js'
 import { exportModel } from '../src/export.js'
 import occt from '../vendor/occt-import-js.js'
 
@@ -105,7 +114,12 @@ test('GLB decodes with or without Meshopt, retaining hierarchy and materials', a
     }
   }
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-  const edited = nodes.map((n) => (n.mesh === 0 ? { ...n, opacity: 0.4 } : n))
+  const presets = Object.keys(materials)
+  const edited = nodes.map((n) => {
+    if (n.mesh === 0) return { ...n, opacity: 0.4 }
+    if (n.mesh > 0 && n.mesh < presets.length) return { ...n, material: presets[n.mesh] }
+    return n
+  })
   let size
   for (const compress of [false, true]) {
     const blob = await exportModel('GLB', model, edited, objects, compress, true)
@@ -119,6 +133,15 @@ test('GLB decodes with or without Meshopt, retaining hierarchy and materials', a
     assert.equal(meshes[0].material.metalness, 0.76)
     assert.equal(meshes[0].material.opacity, 0.4)
     assert.equal(meshes[0].material.transparent, true)
+    for (const [index, kind] of presets.entries()) {
+      const mat = meshes[index].material
+      const preset = materials[kind]
+      assert.equal(mat.metalness, preset.metalness)
+      assert.equal(mat.roughness, preset.roughness)
+      assert.equal(mat.specularIntensity ?? 1, preset.specularIntensity)
+      assert.equal(mat.ior ?? 1.5, preset.ior)
+      assert.equal(mat.opacity, index === 0 ? 0.4 : preset.opacity)
+    }
     assert.equal(meshes[0].geometry.index.count, model.meshes[0].t.length)
     if (compress) assert(blob.size < size)
     size = blob.size

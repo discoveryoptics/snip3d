@@ -30,6 +30,17 @@ try {
   await canvas.waitFor()
   await page.getByText('已保存至本地').waitFor()
   const press = (k) => page.keyboard.press(k)
+  const axes = $('.view-axes')
+  assert.equal(await axes.count(), 1)
+  assert.equal(await axes.evaluate((el) => getComputedStyle(el).pointerEvents), 'none')
+  const directions = () =>
+    axes.evaluate(async (svg) => {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      return [...svg.querySelectorAll('text')].map((label) => {
+        const { e, f } = label.parentNode.transform.baseVal.getItem(0).matrix
+        return [Math.round(e), Math.round(f)].map((n) => n || 0)
+      })
+    })
   const active = () => $('.views button.on').getAttribute('aria-label')
   const b = await canvas.boundingBox(),
     x = b.x + b.width / 2,
@@ -50,16 +61,22 @@ try {
         ',',
       )
     })
-  for (const [k, v] of [
-    ['1', '前'],
-    ['Control+1', '后'],
-    ['Control+3', '左'],
-    ['3', '右'],
-    ['7', '俯'],
-    ['Control+7', '仰'],
+  const right = [42, 0],
+    left = [-42, 0],
+    up = [0, -42],
+    down = [0, 42],
+    center = [0, 0]
+  for (const [k, v, expected] of [
+    ['1', '前', [right, center, up]],
+    ['Control+1', '后', [left, center, up]],
+    ['Control+3', '左', [center, left, up]],
+    ['3', '右', [center, right, up]],
+    ['7', '俯', [right, up, center]],
+    ['Control+7', '仰', [right, down, center]],
   ]) {
     await press(k)
     assert.equal(await active(), v + '视图')
+    assert.deepEqual(await directions(), expected, v)
   }
   await press('Numpad1')
   assert.equal(await active(), '前视图')
@@ -67,13 +84,17 @@ try {
   assert.equal(await active(), '后视图')
   await press('5')
   assert.equal(await $('.projection').innerText(), '透视')
+  assert.deepEqual(await directions(), [left, center, up])
   await press('5')
   assert.equal(await $('.projection').innerText(), '正交')
   await press('f')
   const origin = await hash()
+  const initialAxes = await directions()
   for (const [btn, mod] of [['middle'], ['middle', 'Shift'], ['middle', 'Control'], ['left', 'Alt']]) {
     await drag(btn, mod)
     assert.notEqual(await hash(), origin, btn + ' + ' + (mod || 'drag'))
+    if (mod === 'Shift' || mod === 'Control') assert.deepEqual(await directions(), initialAxes)
+    else assert.notDeepEqual(await directions(), initialAxes)
     await press('f')
   }
   console.log('Standard views, orbit, pan, zoom OK')

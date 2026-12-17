@@ -17,20 +17,18 @@ import {
   Keyboard,
   Mouse,
 } from 'lucide-react'
+import { usePreference } from './preferences'
 import { load, samples } from './load'
 import { recent, restore, readBackground, saveBackground } from './storage'
 import { formatSize } from './usage.js'
 import { fmt, structure } from './model'
+import logo from './logo.svg'
 import './style.css'
 
 export function Brand({ onClick }) {
   return (
     <button className="brand" onClick={onClick} title="返回启动台">
-      <svg viewBox="0 0 36 38" width="33" height="35" aria-hidden="true">
-        <path fill="#79f2c2" d="M18 1 34 10 25 15 9 6Z M6 8 22 17 17 20 1 11Z" />
-        <path fill="#35c894" d="M1 14 16 23 16 37 1 28Z" />
-        <path fill="#60e8b0" d="M19 23 34 14 34 21 19 30Z M19 33 34 24 34 28 19 37Z" />
-      </svg>
+      <img src={logo} width="33" height="35" alt="" />
       Snip3D<span>剪模</span>
     </button>
   )
@@ -256,7 +254,7 @@ function Launch({ open, guide, records, imageSize }) {
           <ShieldCheck size={16} />
           模型仅在本地浏览器中处理
         </span>
-        <small>Snip3D &nbsp; v0.0.4</small>
+        <small>Snip3D &nbsp; v1.0.0</small>
       </footer>
     </div>
   )
@@ -295,10 +293,21 @@ function Guide({ close }) {
         触控板双指滑动旋转，Shift + 双指平移，捏合或 Ctrl / ⌘ +
         双指缩放。识别不准时可在底部导航切换设备。
       </p>
+      <h3>视口光照与操作历史</h3>
+      <p>
+        在标准视角旁的太阳图标处选择光照。Snip3D 为原有光照，Blender 让工作室灯跟随视角，Autodesk Fusion
+        模拟固定的摄影棚环境光。「月光森林」的光源和枝影相对视口固定，转动模型时，银色光斑会扫过模型表面。切换光照不会修改材质或导出文件。
+      </p>
+      <p>
+        网格模式下整个模型呈半透明。亮线显示表面网格，淡线显示背面和内部结构。切回材质模式即可查看原有外观。
+      </p>
+      <p>
+        点击右侧「操作历史」可折叠或展开列表。数字表示当前步骤和总步数，点击记录可回到该步骤。历史与属性可以分别滚动。
+      </p>
       <h3>背景与剖切</h3>
       <p>
         点击视口上方的背景按钮，选择纯黑、虚空或本地图片。开启剖切箱后，拖动 X、Y、Z
-        的上下限滑块可预览半透明切割面。松开后保留剖切结果。
+        的上下限滑块可预览延伸至视口边缘的切割面。不透明度为 30%，松开后切割面消失，保留剖切结果。
       </p>
       <h3>正交视角</h3>
       <p>
@@ -310,8 +319,9 @@ function Guide({ close }) {
         修剪与导出
       </h3>
       <p>
-        双击树节点改名，拖到装配体调整层级。选中零件后可在属性中调整透明度，0% 不透明，100% 完全透明。GLB
-        保留透明度。 留壳和去壳根据外部可见性筛选，去零按尺寸筛选。预览时按 Shift
+        双击树节点改名，拖到装配体调整层级。选中零件后可在属性中切换材质，对比反光效果。透明度为 0%
+        时完全不透明，100% 时完全透明。GLB
+        保留材质和透明度。留壳和去壳根据外部可见性筛选，去零按尺寸筛选。预览时按 Shift
         点选可排除误选。修面可删除面或更改网格精度，删面不会自动补洞。仅导出可见零件，剖切只影响预览。
       </p>
       <h3>
@@ -328,7 +338,7 @@ function Guide({ close }) {
   )
 }
 
-function ImportPreview({ meshes, drawCount }) {
+function ImportPreview({ meshes, drawCount, lighting }) {
   const host = useRef(),
     scene = useRef(),
     model = useRef({ meshes: [] })
@@ -352,6 +362,7 @@ function ImportPreview({ meshes, drawCount }) {
         nodes,
         drawCount: model.current.drawCount,
         mode: '材质',
+        lighting,
         selected: new Set(),
         faces: new Set(),
         hidden: new Set(),
@@ -371,7 +382,7 @@ function ImportPreview({ meshes, drawCount }) {
   return <div className="import-preview" ref={host} aria-label="已导入零件预览" />
 }
 
-function Progress({ busy, cancel }) {
+function Progress({ busy, cancel, lighting }) {
   const { title, value, stats, stage, started, preview, drawCount, importing } = busy
   const dialog = useRef()
   useEffect(() => {
@@ -386,7 +397,12 @@ function Progress({ busy, cancel }) {
     <dialog ref={dialog} className="shade" aria-labelledby="job-title" onCancel={cancel}>
       <section className={importing || stats ? 'batch-progress' : ''}>
         {preview?.length > 0 ? (
-          <ImportPreview key={!!stats.display} meshes={preview} drawCount={drawCount} />
+          <ImportPreview
+            lighting={lighting}
+            key={!!stats.display}
+            meshes={preview}
+            drawCount={drawCount}
+          />
         ) : (
           importing && (
             <div className="import-preview waiting">
@@ -429,6 +445,7 @@ function Progress({ busy, cancel }) {
 }
 
 function App() {
+  const [lighting, setLighting] = usePreference('lighting', ['snip3d', 'blender', 'fusion', 'moonlight'])
   const [project, setProject] = useState(),
     [records, setRecords] = useState([]),
     [help, setHelp] = useState(false)
@@ -500,6 +517,8 @@ function App() {
     <>
       {project ? (
         <project.Editor
+          lighting={lighting}
+          setLighting={setLighting}
           background={background}
           changeBackground={changeBackground}
           {...project}
@@ -512,6 +531,7 @@ function App() {
       {help && <Guide close={() => setHelp(false)} />}
       {busy && (
         <Progress
+          lighting={lighting}
           busy={busy}
           cancel={() => {
             abort.current.abort()

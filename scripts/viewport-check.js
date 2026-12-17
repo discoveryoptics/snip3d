@@ -48,6 +48,53 @@ try {
       )
     })
   const original = await digest()
+  const corners = () =>
+    canvas.evaluate(async (c) => {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      const copy = document.createElement('canvas')
+      copy.width = c.width
+      copy.height = c.height
+      const ctx = copy.getContext('2d')
+      ctx.drawImage(c, 0, 0)
+      const alpha = []
+      for (const x of [2, c.width - 3])
+        for (const y of [2, c.height - 3]) alpha.push(ctx.getImageData(x, y, 1, 1).data[3])
+      return alpha
+    })
+  await click('剖切箱')
+  for (const name of ['X下限', 'X下限', 'Y下限', 'Z下限', 'X上限', 'Y上限', 'Z上限', 'X下限']) {
+    const slider = page.getByRole('slider', { name })
+    const { x, y, width, height } = await slider.boundingBox()
+    await page.mouse.move(x + width * 0.5, y + height / 2)
+    await page.mouse.down()
+    await page.mouse.move(x + width * (name.includes('下') ? 0.33 : 0.67), y + height / 2, { steps: 4 })
+    const alpha = await corners()
+    assert((await $('.clipping small').innerText()).startsWith(name))
+    assert(
+      alpha.every((a) => Math.abs(a - 255 * 0.3) <= 1),
+      name + ' opacity ' + alpha,
+    )
+    await page.mouse.up()
+    assert.deepEqual(await corners(), [0, 0, 0, 0])
+  }
+  await click('关闭剖切')
+  console.log('Repeated drags, cross-axis focus transfer and 30% glass at all corners OK')
+  for (const key of ['1', '5']) {
+    if (key === '5') await page.keyboard.press('f')
+    await page.keyboard.press(key)
+    await click('剖切箱')
+    const slider = page.getByRole('slider', { name: 'X下限' })
+    await slider.focus()
+    await page.keyboard.down('PageUp')
+    const active = await digest()
+    await shot(key === '1' ? 'edge-on' : 'perspective')
+    if (key === '5') assert((await corners()).every((a) => Math.abs(a - 76.5) <= 1))
+    await page.keyboard.up('PageUp')
+    assert.notEqual(await digest(), active)
+    await click('关闭剖切')
+  }
+  await page.keyboard.press('f')
+  assert.equal(await digest(), original)
   for (const axis of ['X', 'Y', 'Z'])
     for (const side of ['下限', '上限']) {
       await click('剖切箱')
