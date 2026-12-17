@@ -1,4 +1,5 @@
 import { align, bindNavigation } from './navigation.js'
+import { createSectionGuide, sectionPlanes } from './section.js'
 import { createBatches } from './batches'
 import * as T from 'three'
 import { FreeOrbitControls } from './free-orbit.js'
@@ -18,6 +19,7 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
   host.append(canvas)
   const scene = new T.Scene()
+  let guide
   let camera = new T.OrthographicCamera(),
     standard = 6
   const aligned = new T.Quaternion()
@@ -185,21 +187,12 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
   }
   function paint() {
     const { selected, mode, candidates, faces, trim, hidden, clip } = state
-    const planes = []
-    if (clip)
-      for (const [i, percent] of clip.entries()) {
-        const axis = 'xyz'[i % 3],
-          sign = i < 3 ? 1 : -1
-        const normal = new V()
-        normal[axis] = sign
-        planes.push(
-          new T.Plane(
-            normal,
-            -sign * T.MathUtils.lerp(bounds.min[axis], bounds.max[axis], percent / 100),
-          ),
-        )
-      }
-    renderer.clippingPlanes = planes
+    renderer.clippingPlanes = sectionPlanes(bounds, clip)
+    if (state.clipHandle != null && !guide) {
+      guide = createSectionGuide()
+      scene.add(guide.plane)
+    }
+    guide?.update(bounds, renderer.clippingPlanes, state.clipHandle)
     for (const [id, o] of objects) {
       const { node } = o.userData
       const mat = o.material,
@@ -454,6 +447,8 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
   }
   function snapshot() {
     batches?.motion(false)
+    const active = guide?.plane.visible
+    if (active) guide.plane.visible = false
     render()
     const thumb = document.createElement('canvas')
     thumb.width = 300
@@ -462,6 +457,10 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
     const w = canvas.width * ratio,
       h = canvas.height * ratio
     thumb.getContext('2d').drawImage(canvas, (300 - w) / 2, (180 - h) / 2, w, h)
+    if (active) {
+      guide.plane.visible = true
+      draw()
+    }
     return thumb.toDataURL('image/webp', 0.78)
   }
   return {

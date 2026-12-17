@@ -67,10 +67,7 @@
   position: relative;
   flex: 1;
   min-width: 0;
-  background:
-    radial-gradient(#252c35, transparent 72%),
-    radial-gradient(#ffffff14 1px, transparent 1px) 0 0/23px 23px,
-    #14171b;
+  background: #000 center / cover no-repeat;
   overflow: hidden;
 }
 .canvas,
@@ -494,8 +491,6 @@ aside .search {
   margin-left: 3px;
 }
 .projection {
-  border: 1px solid #39404a;
-  font-size: 12px;
   padding: 6px 10px;
 }
 .nav-input {
@@ -574,5 +569,109 @@ aside .search {
   }
   .projection {
     padding: 6px;
+  }
+}
+.bg-void {
+  background:
+    radial-gradient(circle at 27% 42%, #dcedffce 0.5px, transparent 1.25px) 0 0 / 137px 113px,
+    radial-gradient(circle at 63% 72%, #9cc3ffb0 0.6px, transparent 1px) 0 0 / 83px 97px,
+    radial-gradient(circle at 72% 23%, #dbedff70 0.5px, transparent 1px) 0 0 / 53px 71px,
+    radial-gradient(circle at 24% 80%, #9fbbf64a 0.5px, transparent 1px) 0 0 / 37px 43px,
+    radial-gradient(ellipse at 80% 110%, #1b275e, transparent 54%),
+    radial-gradient(ellipse at 22% 10%, #112438, transparent 56%),
+    #03050f;
+}
+.toptools > .row > button:not(.mobile) {
+  background-color: #12161de8;
+  border: 1px solid #353b44;
+  font-size: 12px;
+  min-height: 32px;
+}
+.bg-custom .budget {
+  background: #101318d9;
+  padding: 4px 10px;
+  border-radius: 8px;
+}
+.background-picker {
+  pointer-events: auto;
+  padding: 18px 21px 20px;
+}
+.background-picker h1 {
+  font-size: 17px;
+}
+.background-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+.background-options button {
+  flex-direction: column;
+  border: 1px solid #3a414a;
+  padding: 5px 5px 10px;
+}
+.background-options button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: #1b3430;
+  font-weight: 600;
+}
+.swatch {
+  position: relative;
+  display: grid;
+  place-content: center;
+  width: 100%;
+  height: 76px;
+  border-radius: 4px;
+}
+.swatch.bg-black {
+  background: black;
+}
+.swatch.bg-custom {
+  background: #101318 center/cover no-repeat;
+}
+.current-bg {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  color: #0a2a1e;
+  background: var(--accent);
+  border-radius: 50%;
+  padding: 2px;
+}
+.background-picker p {
+  font-size: 12px;
+}
+.background-picker [role='alert'] {
+  color: #ff9999;
+}
+.background-picker .image-file {
+  margin-bottom: 12px;
+}
+.image-file small {
+  flex: none;
+}
+.image-file span {
+  flex: 1;
+}
+.image-file button {
+  background: #2d343d;
+}
+@media (max-width: 1100px) {
+  .background-tool span {
+    display: none;
+  }
+}
+@media (max-width: 355px) {
+  .toptools > .row > button:not(.mobile) {
+    padding: 4px;
+  }
+  .editor .toptools > .row > .switch button {
+    padding: 5px;
+  }
+  .background-picker {
+    padding: 12px;
+  }
+  .background-options {
+    gap: 5px;
   }
 }

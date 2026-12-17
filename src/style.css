@@ -597,3 +597,35 @@ dialog.shade:not([open]) {
 .shade button:hover {
   background: #414c59;
 }
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.recent-title {
+  flex-wrap: wrap;
+}
+.recent-title .cache-total {
+  color: #abb7c4;
+  font-variant-numeric: tabular-nums;
+}
+.cache-total b {
+  color: var(--accent);
+  font-weight: 550;
+}
+.cards button {
+  min-width: 0;
+}
+.cards .cache-size {
+  display: inline-block;
+  margin-right: 8px;
+  color: #a9d9c9;
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 761px) and (max-width: 1050px) {
+  .cards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

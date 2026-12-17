@@ -18,7 +18,8 @@ import {
   Mouse,
 } from 'lucide-react'
 import { load, samples } from './load'
-import { recent, restore } from './storage'
+import { recent, restore, readBackground, saveBackground } from './storage'
+import { formatSize } from './usage.js'
 import { fmt, structure } from './model'
 import './style.css'
 
@@ -84,7 +85,8 @@ function Artwork() {
   )
 }
 
-function Launch({ open, guide, records }) {
+function Launch({ open, guide, records, imageSize }) {
+  const total = records.reduce((sum, card) => sum + (card.bytes ?? 0), imageSize)
   const picker = useRef(),
     [over, setOver] = useState(false),
     [url, setUrl] = useState(''),
@@ -212,18 +214,26 @@ function Launch({ open, guide, records }) {
             <History size={20} />
             最近编辑
           </h2>
-          <span>仅保留最近 5 个模型</span>
+          <span className="cache-total" title="含源文件、网格、编辑历史、缩略图和共用背景图片的估算大小">
+            {records.length} 个模型{imageSize > 0 && ' · 背景 ' + formatSize(imageSize)} · 缓存共约{' '}
+            <b>{formatSize(total)}</b>
+          </span>
         </div>
         {records.length ? (
           <div className="cards">
             {records.map((r) => (
               <button key={r.id} onClick={() => open({ restore: r.id })}>
-                <img width="300" height="180" src={r.thumbnail} alt="" />
+                <img width="300" height="180" loading="lazy" src={r.thumbnail} alt="" />
                 <strong className="ellipsis" title={r.name}>
                   {r.name}
                 </strong>
                 <small>
-                  {fmt(r.triangles)} 三角面 ·{' '}
+                  <span className="cache-size">
+                    {r.bytes == null ? '占用未知' : formatSize(r.bytes)}
+                  </span>
+                  {fmt(r.triangles)} 三角面
+                </small>
+                <small>
                   {new Date(r.time).toLocaleDateString('zh-CN', {
                     month: 'numeric',
                     day: 'numeric',
@@ -246,7 +256,7 @@ function Launch({ open, guide, records }) {
           <ShieldCheck size={16} />
           模型仅在本地浏览器中处理
         </span>
-        <small>Snip3D &nbsp; v0.0.3</small>
+        <small>Snip3D &nbsp; v0.0.4</small>
       </footer>
     </div>
   )
@@ -270,8 +280,8 @@ function Guide({ close }) {
         打开模型
       </h3>
       <p>
-        拖入 STEP / STP 文件，或粘贴允许跨域下载的直链。点击示例可以直接体验。最近 5
-        份项目自动保存在本浏览器中。
+        拖入 STEP / STP
+        文件，或粘贴允许跨域下载的直链。点击示例可以直接体验。项目自动保存在本浏览器中，不按数量清理。启动台显示单个模型和缓存总量的估算值。
       </p>
       <h3>
         <Mouse />
@@ -284,6 +294,11 @@ function Guide({ close }) {
       <p>
         触控板双指滑动旋转，Shift + 双指平移，捏合或 Ctrl / ⌘ +
         双指缩放。识别不准时可在底部导航切换设备。
+      </p>
+      <h3>背景与剖切</h3>
+      <p>
+        点击视口上方的背景按钮，选择纯黑、虚空或本地图片。开启剖切箱后，拖动 X、Y、Z
+        的上下限滑块可预览半透明切割面。松开后保留剖切结果。
       </p>
       <h3>正交视角</h3>
       <p>
@@ -417,6 +432,24 @@ function App() {
   const [project, setProject] = useState(),
     [records, setRecords] = useState([]),
     [help, setHelp] = useState(false)
+  const [background, setBackground] = useState({ kind: 'black' })
+  const [imageSize, setImageSize] = useState(0)
+  useEffect(() => {
+    readBackground()
+      .then((saved) => {
+        if (saved) {
+          setBackground(saved)
+          setImageSize(saved.file?.size ?? 0)
+        }
+      })
+      .catch(() => {})
+  }, [])
+  function changeBackground(next) {
+    setBackground(next)
+    saveBackground(next)
+      .then(() => setImageSize(next.file?.size ?? 0))
+      .catch(() => setError('无法保存背景，当前设置仅在本次打开期间有效。'))
+  }
   const [busy, setBusy] = useState(null),
     [error, setError] = useState(''),
     abort = useRef()
@@ -466,9 +499,15 @@ function App() {
   return (
     <>
       {project ? (
-        <project.Editor {...project} {...common} home={() => setProject(null)} />
+        <project.Editor
+          background={background}
+          changeBackground={changeBackground}
+          {...project}
+          {...common}
+          home={() => setProject(null)}
+        />
       ) : (
-        <Launch open={open} records={records} {...common} />
+        <Launch imageSize={imageSize} open={open} records={records} {...common} />
       )}
       {help && <Guide close={() => setHelp(false)} />}
       {busy && (

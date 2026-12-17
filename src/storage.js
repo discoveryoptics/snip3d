@@ -1,9 +1,11 @@
+import { cacheSize, modelSize } from './usage.js'
 const keys = ['recents', 'models', 'histories', 'chunks']
 const dbReady = new Promise((resolve, reject) => {
-  const request = indexedDB.open('snip3d', 2)
+  const request = indexedDB.open('snip3d', 3)
   request.onupgradeneeded = () => {
     const db = request.result
-    for (const key of keys) if (!db.objectStoreNames.contains(key)) db.createObjectStore(key)
+    for (const key of [...keys, 'preferences'])
+      if (!db.objectStoreNames.contains(key)) db.createObjectStore(key)
   }
   request.onsuccess = () => {
     const db = request.result
@@ -23,9 +25,35 @@ let writes = Promise.resolve()
 export async function recent() {
   await writes
   const db = await dbReady
-  return (await result(db.transaction('recents').objectStore('recents').getAll())).sort(
-    (a, b) => b.time - a.time,
+  const tx = db.transaction(['recents', 'models', 'histories'])
+  const cards = await result(tx.objectStore('recents').getAll())
+  // Only old cards need a metadata lookup. No OPFS or chunk reads on launch.
+  await Promise.all(
+    cards
+      .filter((card) => card.bytes == null)
+      .map(async (card) => {
+        const [record, history] = await Promise.all(
+          ['models', 'histories'].map((key) => result(tx.objectStore(key).get(card.id))),
+        )
+        if (record && history) card.bytes = cacheSize(record, history, card)
+      }),
   )
+  return cards.sort((a, b) => b.time - a.time)
+}
+
+export async function readBackground() {
+  const db = await dbReady
+  return result(db.transaction('preferences').objectStore('preferences').get('background'))
+}
+
+export async function saveBackground(background) {
+  const db = await dbReady
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('preferences', 'readwrite')
+    tx.oncomplete = resolve
+    tx.onabort = () => reject(tx.error)
+    tx.objectStore('preferences').put(background, 'background')
+  })
 }
 
 function pack(model) {
@@ -152,6 +180,11 @@ async function persist(model, history, thumbnail, triangles, full) {
       tx.onabort = () => reject(tx.error || Error('缓存写入失败'))
       try {
         const cards = tx.objectStore('recents')
+        function putCard(record) {
+          const card = { id, name, time: Date.now(), thumbnail, triangles }
+          card.bytes = cacheSize(record, history, card)
+          cards.put(card, id)
+        }
         if (full) {
           discard(tx, id, obsolete)
           const { record, blob } = packed
@@ -161,24 +194,18 @@ async function persist(model, history, thumbnail, triangles, full) {
             for (let i = 0; i < record.chunks; i++)
               tx.objectStore('chunks').put(blob.slice(i * chunkSize, (i + 1) * chunkSize), [id, i])
           }
+          record.bytes = modelSize(record)
           tx.objectStore('models').put(record, id)
+          putCard(record)
         } else {
           const exists = tx.objectStore('models').get(id)
           exists.onsuccess = () => {
             if (!exists.result || Object.keys(model.levels).some((q) => !exists.result.levels[q]))
-              tx.abort()
+              return tx.abort()
+            putCard(exists.result)
           }
         }
-        cards.put({ id, name, time: Date.now(), thumbnail, triangles }, id)
         tx.objectStore('histories').put(history, id)
-        const read = cards.getAll()
-        read.onsuccess = () => {
-          for (const item of read.result.sort((a, b) => b.time - a.time).slice(5)) {
-            discard(tx, item.id, obsolete)
-            cards.delete(item.id)
-            tx.objectStore('histories').delete(item.id)
-          }
-        }
       } catch (error) {
         tx.abort()
         reject(error)

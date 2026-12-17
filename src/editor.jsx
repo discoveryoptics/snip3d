@@ -31,8 +31,10 @@ import {
   ArrowLeft,
   FolderPlus,
 } from 'lucide-react'
+import { BackgroundPicker, useImageUrl } from './background'
 import { Brand } from './main'
 import { views, navigationKey } from './navigation'
+import { axisColors } from './section'
 import { createScene } from './scene'
 import { parts, fmt, faceKey, opacityOf, materials, treeIndex, commit } from './model'
 import { save } from './storage'
@@ -74,7 +76,18 @@ const actions = [
 ]
 const qualityNames = ['粗略', '标准', '精细', '极致']
 
-export function Editor({ model, history: initial, restored, home, run, alert, guide }) {
+export function Editor({
+  model,
+  history: initial,
+  restored,
+  home,
+  run,
+  alert,
+  guide,
+  background,
+  changeBackground,
+}) {
+  const imageUrl = useImageUrl(background.file)
   const [history, setHistory] = useState(initial),
     [selection, select] = useState([]),
     [faces, setFaces] = useState(new Set())
@@ -107,7 +120,18 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
     contextMenu = useRef()
   const [mode, setMode] = useState('材质'),
     [tool, setTool] = useState('点选'),
-    [clip, setClip] = useState(null)
+    [clip, setClip] = useState(null),
+    [clipHandle, setClipHandle] = useState(null)
+  function closeClip() {
+    setClipHandle(null)
+    setClip(null)
+  }
+  useEffect(() => {
+    if (clipHandle == null) return
+    const release = () => setClipHandle(null)
+    window.addEventListener('blur', release)
+    return () => window.removeEventListener('blur', release)
+  }, [clipHandle])
   const [search, setSearch] = useState(''),
     [collapsed, fold] = useState(new Set()),
     [rename, setRename] = useState()
@@ -250,12 +274,13 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
       trim,
       hidden,
       clip,
+      clipHandle,
       nodes,
       tool,
       inputMode,
       opacity,
     })
-  }, [selection, mode, faces, preview, trim, hidden, clip, nodes, tool, inputMode, opacity])
+  }, [selection, mode, faces, preview, trim, hidden, clip, clipHandle, nodes, tool, inputMode, opacity])
 
   async function persist() {
     if (!view.current) return
@@ -339,7 +364,7 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
         cancel()
         select([])
         setTool('点选')
-        setClip(null)
+        closeClip()
         return
       }
       if (key === 'b' && (!locked || faceMode)) {
@@ -733,7 +758,14 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
             </button>
           </div>
         </aside>
-        <div className="viewport">
+        <div
+          className={'viewport bg-' + background.kind}
+          style={
+            background.kind === 'custom' && imageUrl
+              ? { backgroundImage: 'url(' + imageUrl + ')' }
+              : undefined
+          }
+        >
           <div ref={host} className="canvas" onContextMenu={showMenu} />
           <div
             popover="auto"
@@ -777,6 +809,11 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
               >
                 {perspective ? '透视' : '正交'}
               </button>
+              <BackgroundPicker
+                background={background}
+                url={imageUrl}
+                changeBackground={changeBackground}
+              />
             </div>
             <div role="group" aria-label="标准视角" className="switch views">
               {views.map(([name, , , key], i) => (
@@ -813,17 +850,38 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
             <div className="clipping floating">
               <div className="bar">
                 剖切箱
-                <Icon label="关闭剖切" icon={X} onClick={() => setClip(null)} />
+                {clipHandle != null && (
+                  <small style={{ color: axisColors[clipHandle % 3] }}>
+                    {'XYZ'[clipHandle % 3]}
+                    {clipHandle < 3 ? '下限' : '上限'} {clip[clipHandle]}%
+                  </small>
+                )}
+                <Icon label="关闭剖切" icon={X} onClick={closeClip} />
               </div>
               {['X', 'Y', 'Z'].map((a, i) => (
                 <div className="row" key={a}>
-                  {a}
+                  <span style={{ color: axisColors[i] }}>{a}</span>
                   {[i, i + 3].map((j) => (
                     <input
                       key={j}
                       aria-label={a + (j < 3 ? '下限' : '上限')}
                       type="range"
                       value={clip[j]}
+                      aria-valuetext={clip[j] + '%'}
+                      style={{ accentColor: axisColors[i] }}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0 || !e.isPrimary) return
+                        e.currentTarget.setPointerCapture(e.pointerId)
+                        setClipHandle(j)
+                      }}
+                      onPointerUp={() => setClipHandle(null)}
+                      onPointerCancel={() => setClipHandle(null)}
+                      onLostPointerCapture={() => setClipHandle(null)}
+                      onKeyDown={(e) => {
+                        if (/^(Arrow|Page|Home|End)/.test(e.key)) setClipHandle(j)
+                      }}
+                      onKeyUp={() => setClipHandle(null)}
+                      onBlur={() => setClipHandle(null)}
                       onChange={(e) => {
                         const value = +e.target.value,
                           next = clip.slice()
@@ -855,7 +913,7 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
                 label="剖切箱"
                 icon={ScanLine}
                 active={clip}
-                onClick={() => setClip(clip ? null : [0, 0, 0, 100, 100, 50])}
+                onClick={() => (clip ? closeClip() : setClip([0, 0, 0, 100, 100, 50]))}
               />
               <Icon
                 label="隐藏选中"
