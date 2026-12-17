@@ -246,7 +246,7 @@ function Launch({ open, guide, records }) {
           <ShieldCheck size={16} />
           模型仅在本地浏览器中处理
         </span>
-        <small>Snip3D &nbsp; v0.0.2</small>
+        <small>Snip3D &nbsp; v0.0.3</small>
       </footer>
     </div>
   )
@@ -278,15 +278,25 @@ function Guide({ close }) {
         视口与选择
       </h3>
       <p>
-        左键拖动可自由旋转并连续翻转，右键拖动平移，滚轮缩放。按 F 恢复默认视角。按住 Shift
-        点选多个零件。双击树节点改名，拖到装配体调整层级。
+        中键拖动旋转，Shift + 中键平移，滚轮或 Ctrl + 中键缩放。没有中键时可用 Alt + 左键代替。
+        左键点选、拖动框选，按住 Shift 增减选中项。右键打开视口菜单。
+      </p>
+      <p>
+        触控板双指滑动旋转，Shift + 双指平移，捏合或 Ctrl / ⌘ +
+        双指缩放。识别不准时可在底部导航切换设备。
+      </p>
+      <h3>正交视角</h3>
+      <p>
+        数字键或小键盘 1 前视、3 右视、7 俯视。加 Ctrl 或 Shift 切到后视、左视、仰视。5 切换正交与透视，9
+        翻转，2 / 4 / 6 / 8 旋转，+ / − 缩放。
       </p>
       <h3>
         <Box />
         修剪与导出
       </h3>
       <p>
-        留壳和去壳根据外部可见性筛选，去零按尺寸筛选。预览时按 Shift
+        双击树节点改名，拖到装配体调整层级。选中零件后可在属性中调整透明度，0% 不透明，100% 完全透明。GLB
+        保留透明度。 留壳和去壳根据外部可见性筛选，去零按尺寸筛选。预览时按 Shift
         点选可排除误选。修面可删除面或更改网格精度，删面不会自动补洞。仅导出可见零件，剖切只影响预览。
       </p>
       <h3>
@@ -294,14 +304,16 @@ function Guide({ close }) {
         快捷键
       </h3>
       <p>
-        F 适应视口　Delete 删除　Esc 取消
+        Home 显示全部　. 聚焦选中　F 等轴测　B 框选
+        <br />A 全选　Alt + A 取消选择　X / Delete 删除　Esc 退出
+        <br />H 隐藏　Shift + H 孤立　Alt + H 全部显示
         <br />⌘ / Ctrl + Z 撤销　⌘ / Ctrl + Shift + Z 重做
       </p>
     </dialog>
   )
 }
 
-function ImportPreview({ meshes }) {
+function ImportPreview({ meshes, drawCount }) {
   const host = useRef(),
     scene = useRef(),
     model = useRef({ meshes: [] })
@@ -323,12 +335,12 @@ function ImportPreview({ meshes }) {
       const nodes = structure({ root, meshes }, null, '导入预览')
       scene.current.update({
         nodes,
+        drawCount: model.current.drawCount,
         mode: '材质',
         selected: new Set(),
         faces: new Set(),
         hidden: new Set(),
       })
-      scene.current.fit()
     }
     model.current.update = update
     return () => {
@@ -338,44 +350,66 @@ function ImportPreview({ meshes }) {
   }, [])
   useEffect(() => {
     model.current.meshes = meshes
+    model.current.drawCount = drawCount
     if (scene.current) model.current.update()
-  }, [meshes])
+  }, [meshes, drawCount])
   return <div className="import-preview" ref={host} aria-label="已导入零件预览" />
 }
 
 function Progress({ busy, cancel }) {
-  const { title, value, stats, stage, started, preview } = busy
+  const { title, value, stats, stage, started, preview, drawCount, importing } = busy
+  const dialog = useRef()
+  useEffect(() => {
+    dialog.current.showModal()
+  }, [])
   const [elapsed, setElapsed] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => setElapsed(Math.floor((performance.now() - started) / 1000)), 500)
     return () => clearInterval(timer)
   }, [started])
   return (
-    <div className="shade">
-      <section role="status" className={stats ? 'batch-progress' : ''}>
-        {preview?.length > 0 && <ImportPreview meshes={preview} />}
-        <div className="row">
-          <LoaderCircle className="spin" size={18} />
-          {stage || title} · {elapsed} 秒
-        </div>
-        {stats && (
-          <>
-            <div className="import-stats">
-              <span>
-                批次 {stats.done} / {stats.batches}
-              </span>
-              <span>
-                零件 {stats.parts} / {stats.total}
-              </span>
-              <span>{fmt(stats.triangles)} 三角形</span>
+    <dialog ref={dialog} className="shade" aria-labelledby="job-title" onCancel={cancel}>
+      <section className={importing || stats ? 'batch-progress' : ''}>
+        {preview?.length > 0 ? (
+          <ImportPreview key={!!stats.display} meshes={preview} drawCount={drawCount} />
+        ) : (
+          importing && (
+            <div className="import-preview waiting">
+              <Box size={45} strokeWidth={1.25} />
+              <span>等待首批网格</span>
             </div>
-            {stats.retries > 0 && <small>已缩小批次重试 {stats.retries} 次</small>}
-          </>
+          )
         )}
-        <progress value={stats ? stats.parts : value} max={stats ? stats.total : 100} />
+        <div className="row job-line">
+          <LoaderCircle className="spin" size={18} />
+          <strong id="job-title" aria-live="polite">
+            {stage || title}
+          </strong>
+          <span>
+            {stats && Math.round(value) + '% · '}
+            {elapsed} 秒
+          </span>
+        </div>
+        <progress
+          aria-labelledby="job-title"
+          value={importing && !stats ? undefined : value}
+          max="100"
+        />
+        {(stats || importing) && (
+          <div className="import-stats">
+            <span>
+              {stats?.display ? '显示分块' : '批次'} {stats?.done ?? 0} / {stats?.batches ?? '…'}
+            </span>
+            <span>
+              零件 {stats?.parts ?? 0} / {stats?.total ?? '…'}
+            </span>
+            <span>{fmt(stats?.triangles ?? 0)} 三角形</span>
+          </div>
+        )}
+        {stats?.retries > 0 && <small>已缩小批次重试 {stats.retries} 次</small>}
         <button onClick={cancel}>取消</button>
       </section>
-    </div>
+    </dialog>
   )
 }
 
@@ -398,30 +432,35 @@ function App() {
       return () => clearTimeout(timer)
     }
   }, [error])
-  async function run(title, task) {
+  async function run(title, task, importing = false) {
     const job = new AbortController()
     abort.current = job
     const started = performance.now()
     const progress = (value, details) => {
-      if (!job.signal.aborted) setBusy({ title, value, started, ...details })
+      if (!job.signal.aborted) setBusy({ title, value, started, importing, ...details })
     }
     progress(5)
     try {
       await task(progress, job.signal)
     } catch (e) {
       if (!job.signal.aborted) setError(e.message || '操作失败，请重试。')
+      job.abort()
     } finally {
       if (abort.current === job) setBusy(null)
     }
   }
   function open(input) {
-    run('正在打开模型', async (progress, signal) => {
-      const [data, { Editor }] = await Promise.all([
-        input.restore ? restore(input.restore) : load(input, progress, signal),
-        import('./editor'),
-      ])
-      if (!signal.aborted) setProject({ ...data, Editor })
-    })
+    run(
+      input.restore ? '正在恢复模型' : '正在读取文件',
+      async (progress, signal) => {
+        const [data, { Editor }] = await Promise.all([
+          input.restore ? restore(input.restore) : load(input, progress, signal),
+          import('./editor'),
+        ])
+        if (!signal.aborted) setProject({ ...data, Editor })
+      },
+      !input.restore,
+    )
   }
   const common = { guide: () => setHelp(true), alert: setError, run }
   return (

@@ -1,3 +1,4 @@
+import { previewQueue, previewSteps } from './preview'
 import { mergeStep } from './step'
 import { structure } from './model'
 const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
@@ -17,14 +18,15 @@ async function resource(path) {
   if (!response.ok) throw Error('加载失败，请检查网络或文件地址。')
   return response.arrayBuffer()
 }
-export async function parse(source, quality, progress, signal) {
+export async function parse(source, quality, progress, signal, progressive = true) {
   const wasm = await resource('occt-import-js.wasm')
   signal.throwIfAborted()
   progress(20, { stage: '正在检查装配结构' })
   const workers = new Set(),
     urls = new Map(),
     chunks = new Map()
-  const preview = []
+  const preview = [],
+    queue = previewQueue(progress, signal)
   function spawn(file) {
     if (!urls.has(file))
       urls.set(
@@ -47,10 +49,20 @@ export async function parse(source, quality, progress, signal) {
       planner.onmessage = ({ data }) => {
         if (signal.aborted) return
         if (data.error) return reject(Error(data.error))
-        if (data.finished) return resolve(mergeStep(chunks))
+        if (data.finished) {
+          queue
+            .finish()
+            .then(() => resolve(mergeStep(chunks)))
+            .catch(reject)
+          return
+        }
         if (data.stats) {
           const stats = data.stats
-          progress(25 + (70 * stats.parts) / stats.total, { stats, preview: [...preview] })
+          queue.schedule({
+            stats,
+            preview: preview.slice(0, stats.parts),
+            stage: stats.done === stats.batches ? '正在合并装配' : '正在分批解析',
+          })
           return
         }
         const { source, key, expected } = data
@@ -69,20 +81,27 @@ export async function parse(source, quality, progress, signal) {
         job.onerror = () => finish({ error: '几何引擎运行失败，请重新打开页面。' })
         job.onmessage = ({ data }) => {
           if (data.progress) {
-            if (!expected) progress(data.progress, { stage: '正在生成三角网格' })
+            if (!expected)
+              progress(data.progress, {
+                stage: data.progress > 80 ? '正在整理网格' : '正在生成三角网格',
+              })
             return
           }
           if (data.error) return finish({ error: data.error })
           if (expected && data.meshes.length !== expected)
             return finish({ error: '分批解析零件数量不符，已停止导入。' })
+          if (!expected) chunks.clear()
           chunks.set(key, data)
           if (expected) for (const m of data.meshes) preview.push(m)
+          else
+            for (const step of previewSteps(data.meshes))
+              queue.schedule({ ...step, stage: '正在分块显示' })
           finish({ triangles: data.meshes.reduce((n, m) => n + m.t.length / 3, 0) })
         }
         job.postMessage({ wasm, source, quality }, [source])
       }
       const parallel = navigator.hardwareConcurrency >= 4 && (navigator.deviceMemory ?? 8) > 4 ? 2 : 1
-      planner.postMessage({ source, parallel })
+      planner.postMessage({ source, parallel, progressive })
     })
   } finally {
     signal.removeEventListener('abort', abort)
@@ -120,6 +139,7 @@ export async function load(input, progress, signal) {
     model: {
       id: crypto.randomUUID?.() || crypto.getRandomValues(new Uint32Array(4)).join('-'),
       source,
+      progressive: true,
       name,
       meshes: data.meshes,
       levels: {},

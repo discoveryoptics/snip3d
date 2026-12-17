@@ -105,9 +105,10 @@ test('GLB decodes with or without Meshopt, retaining hierarchy and materials', a
     }
   }
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  const edited = nodes.map((n) => (n.mesh === 0 ? { ...n, opacity: 0.4 } : n))
   let size
   for (const compress of [false, true]) {
-    const blob = await exportModel('GLB', model, nodes, objects, compress, true)
+    const blob = await exportModel('GLB', model, edited, objects, compress, true)
     const gltf = await loader.parseAsync(await blob.arrayBuffer(), '')
     const meshes = []
     gltf.scene.traverse((o) => {
@@ -116,6 +117,8 @@ test('GLB decodes with or without Meshopt, retaining hierarchy and materials', a
     assert.equal(meshes.length, 38)
     assert.equal(meshes[0].parent.name, '壳体')
     assert.equal(meshes[0].material.metalness, 0.76)
+    assert.equal(meshes[0].material.opacity, 0.4)
+    assert.equal(meshes[0].material.transparent, true)
     assert.equal(meshes[0].geometry.index.count, model.meshes[0].t.length)
     if (compress) assert(blob.size < size)
     size = blob.size
@@ -137,7 +140,7 @@ test('STEP batches keep all solid instances, face order and names when jobs fini
       return data.meshes.reduce((total, m) => total + m.index.array.length / 3, 0)
     },
     (s) => report.push(s),
-    { scan: 0, split: 0, first: 25000, batch: 45000 },
+    { progressive: true },
   )
   assert(chunks.length > 1)
   const data = mergeStep(chunks)
@@ -208,4 +211,34 @@ test('Batch geometry sharing verifies rigid placement and rejects edited vertice
   assert(placement(g, other))
   other.attributes.position.setX(9, 100)
   assert.equal(placement(g, other), undefined)
+})
+
+test('A failed preview split drains its jobs before retrying the original small file', async () => {
+  const { runStep } = await import('../src/step.js')
+  const bytes = readFileSync('public/bearing.step')
+  let pending = 0,
+    attempts = 0,
+    whole = 0
+  await runStep(
+    bytes,
+    async (source, key, count) => {
+      if (count) {
+        attempts++
+        if (attempts === 2) {
+          pending++
+          await new Promise((resolve) => setTimeout(resolve, 10))
+          pending--
+          return count
+        }
+        throw Error('unsupported split')
+      }
+      assert.equal(source, bytes)
+      assert.equal(pending, 0)
+      whole++
+    },
+    () => {},
+    { progressive: true },
+  )
+  assert(attempts >= 2)
+  assert.equal(whole, 1)
 })

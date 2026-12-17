@@ -2,7 +2,7 @@ import { Vector3, Color, Group, Mesh, MeshStandardMaterial } from 'three'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import { MeshoptEncoder } from 'meshoptimizer'
-import { materials, parts, treeIndex } from './model.js'
+import { materials, opacityOf, parts, treeIndex } from './model.js'
 
 export async function exportModel(format, model, nodes, objects, compress, hierarchy, job = {}) {
   const { hidden, byId } = treeIndex(nodes)
@@ -29,7 +29,8 @@ export async function exportModel(format, model, nodes, objects, compress, hiera
     return groups.get(id)
   }
   for (const n of visible) {
-    const [metalness, roughness, opacity] = materials[n.material]
+    const [metalness, roughness] = materials[n.material]
+    const opacity = opacityOf(n)
     const o = new Mesh(
       objects.get(n.id).geometry,
       new MeshStandardMaterial({

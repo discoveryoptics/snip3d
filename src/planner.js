@@ -18,7 +18,7 @@ self.onmessage = async ({ data }) => {
           postMessage({ source: bytes.buffer, key, expected }, expected ? [bytes.buffer] : [])
         }),
       (stats) => postMessage({ stats }),
-      { parallel: data.parallel },
+      { parallel: data.parallel, progressive: data.progressive },
     )
     postMessage({ finished: true })
   } catch (error) {

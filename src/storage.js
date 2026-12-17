@@ -41,6 +41,7 @@ function pack(model) {
   const record = {
     id: model.id,
     name: model.name,
+    progressive: model.progressive,
     sourceSize: model.source.byteLength,
     meshes: model.meshes.map(describe),
     levels: {},
@@ -61,7 +62,7 @@ async function unpack(record, blob) {
       m.n = new Float32Array(buffer, ...m.n)
       m.t = new Uint32Array(buffer, ...m.t)
     }
-  return { id, name, source, meshes, levels }
+  return { id, name, source, meshes, levels, progressive: record.progressive }
 }
 
 async function directory() {

@@ -6,6 +6,7 @@ export const materials = {
   半透明玻璃: [0.2, 0.14, 0.36],
   橡胶: [0, 0.94, 1],
 }
+export const opacityOf = (node) => node.opacity ?? materials[node.material][2]
 export const parts = (nodes) => nodes.filter((n) => n.mesh != null)
 export const fmt = (n) => n.toLocaleString('en-US')
 export const faceKey = (id, f) => id + ':' + f

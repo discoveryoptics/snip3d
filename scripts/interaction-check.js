@@ -1,0 +1,159 @@
+import { chromium } from 'playwright-core'
+import { startServer } from './server.js'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu'] })
+const server = process.env.SNIP_URL ? null : await startServer(0)
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const errors = []
+  page.setDefaultTimeout(6000)
+  page.on('pageerror', (e) => {
+    errors.push(e.message)
+    console.error(e.message.slice(0, 150))
+  })
+  const $ = (s) => page.locator(s)
+  const shot = async (name) => {
+    if (process.env.OUT) await page.screenshot({ path: process.env.OUT + '/' + name + '.png' })
+  }
+  await page.goto(process.env.SNIP_URL || server.url)
+  await $('.preview').click()
+  await $('.import-preview canvas').waitFor()
+  const start = await $('.import-stats').innerText()
+  await shot('progress')
+  await page.waitForFunction(
+    (text) => document.querySelector('.import-stats')?.innerText !== text,
+    start,
+  )
+  const canvas = $('.editor canvas')
+  await canvas.waitFor()
+  await page.getByText('已保存至本地').waitFor()
+  const press = (k) => page.keyboard.press(k)
+  const active = () => $('.views button.on').getAttribute('aria-label')
+  const b = await canvas.boundingBox(),
+    x = b.x + b.width / 2,
+    y = b.y + b.height / 2 - 27
+  const drag = async (button, mod) => {
+    await page.mouse.move(x, y)
+    if (mod) await page.keyboard.down(mod)
+    await page.mouse.down({ button })
+    await page.mouse.move(x + 48, y + 30, { steps: 6 })
+    await page.mouse.up({ button })
+    if (mod) await page.keyboard.up(mod)
+  }
+  const hash = () =>
+    canvas.evaluate(async (c) => {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+      const blob = await new Promise((resolve) => c.toBlob(resolve))
+      return [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].join(
+        ',',
+      )
+    })
+  for (const [k, v] of [
+    ['1', '前'],
+    ['Control+1', '后'],
+    ['Control+3', '左'],
+    ['3', '右'],
+    ['7', '俯'],
+    ['Control+7', '仰'],
+  ]) {
+    await press(k)
+    assert.equal(await active(), v + '视图')
+  }
+  await press('Numpad1')
+  assert.equal(await active(), '前视图')
+  await press('9')
+  assert.equal(await active(), '后视图')
+  await press('5')
+  assert.equal(await $('.projection').innerText(), '透视')
+  await press('5')
+  assert.equal(await $('.projection').innerText(), '正交')
+  await press('f')
+  const origin = await hash()
+  for (const [btn, mod] of [['middle'], ['middle', 'Shift'], ['middle', 'Control'], ['left', 'Alt']]) {
+    await drag(btn, mod)
+    assert.notEqual(await hash(), origin, btn + ' + ' + (mod || 'drag'))
+    await press('f')
+  }
+  console.log('Standard views, orbit, pan, zoom OK')
+  await page.mouse.click(x, y, { button: 'right' })
+  await $('.view-menu').waitFor()
+  await press('Escape')
+  await $('.view-menu').waitFor({ state: 'hidden' })
+  await $('[aria-label="导航设备"]').selectOption('trackpad')
+  await page.mouse.move(x, y)
+  for (const mod of [null, 'Shift', 'Control']) {
+    if (mod) await page.keyboard.down(mod)
+    await page.mouse.wheel(4, 8)
+    if (mod) await page.keyboard.up(mod)
+    await page.waitForFunction(
+      (rotated) => !!document.querySelector('.views button.on') !== rotated,
+      !mod,
+    )
+    assert.notEqual(await hash(), origin)
+    await press('f')
+  }
+  await $('[data-node="p0"] .name').click()
+  const range = $('#transparency')
+  await range.waitFor()
+  const track = await range.boundingBox()
+  await page.mouse.move(track.x + 10, track.y + track.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(track.x + track.width * 0.65, track.y + track.height / 2, { steps: 10 })
+  await page.mouse.up()
+  const value = +(await range.inputValue())
+  assert(value > 55 && value < 75)
+  assert.equal(await $('.history button').count(), 2)
+  await shot('editor')
+  await press('Control+z')
+  await $('[data-node="p0"] .name').click()
+  assert.equal(await range.inputValue(), '0')
+  await press('Control+Shift+z')
+  await $('[data-node="p0"] .name').click()
+  assert.equal(+(await range.inputValue()), value)
+  await page.getByText('已保存至本地').waitFor()
+  await page.reload()
+  await $('.cards button').first().click()
+  await $('[data-node="p0"] .name').click()
+  assert.equal(await $('[aria-label="导航设备"]').inputValue(), 'trackpad')
+  assert.equal(+(await range.inputValue()), value)
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出 GLB', exact: true }).click()
+  const data = readFileSync(await (await download).path())
+  const doc = JSON.parse(data.toString('utf8', 20, 20 + data.readUInt32LE(12)))
+  assert(
+    doc.materials.some(
+      (m) =>
+        m.alphaMode === 'BLEND' &&
+        Math.abs(m.pbrMetallicRoughness.baseColorFactor[3] - (100 - value) / 100) < 1e-5,
+    ),
+  )
+  console.log('Opacity drag, undo, redo, restore & GLB OK')
+  await press('h')
+  await page
+    .getByText(/1 个隐藏/)
+    .first()
+    .waitFor()
+  await press('Alt+h')
+  await press('a')
+  assert.equal(await $('.node.active').count(), 38)
+  assert.equal(await $('.opacity-field span').innerText(), '多种值')
+  await range.focus()
+  await press('End')
+  assert.equal(await $('.opacity-field span').innerText(), '100%')
+  await press('Home')
+  assert.equal(await $('.opacity-field span').innerText(), '0%')
+  await press('Alt+a')
+  assert.equal(await $('.node.active').count(), 0)
+  await press('b')
+  await drag('left')
+  await shot('box')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await shot('mobile')
+  assert.deepEqual(errors, [])
+  console.log('Selection and visibility OK')
+} finally {
+  await browser.close()
+  server?.server.close()
+}

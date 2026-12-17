@@ -561,3 +561,39 @@ progress {
   gap: 6px;
   font-variant-numeric: tabular-nums;
 }
+dialog.shade {
+  padding: 0;
+  margin: auto;
+  border: 0;
+  width: fit-content;
+  max-width: 96vw;
+  background: transparent;
+  box-shadow: none;
+}
+dialog.shade:not([open]) {
+  display: none;
+}
+.shade .job-line {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 8px;
+}
+.job-line span {
+  margin-left: auto;
+  color: #abb8c7;
+  font-variant-numeric: tabular-nums;
+}
+.shade .waiting {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  color: #a6b4c4;
+}
+.shade button {
+  background: #303741;
+  padding: 7px 30px;
+}
+.shade button:hover {
+  background: #414c59;
+}

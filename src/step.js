@@ -267,7 +267,22 @@ export function planStep(bytes, options = {}) {
 // parseBatch owns the bytes until the kernel has finished. Only completed chunks
 // move to the UI. Sorting by split path makes re-meshing independent of timing.
 export async function runStep(bytes, parseBatch, notify, options = {}) {
-  let plan = planStep(bytes, options)
+  // Scale the preview batches down for small assemblies. Keep the large
+  // model limits and deterministic leaf order for subsequent face edits.
+  const small = options.progressive && bytes.length < limits.split
+  let plan = planStep(
+    bytes,
+    small
+      ? {
+          ...options,
+          scan: 0,
+          split: 0,
+          first: Math.min(limits.first, bytes.length / 8),
+          batch: bytes.length / 4,
+        }
+      : options,
+  )
+  if (small && plan?.batches.length === 1) plan = null
   if (!plan) {
     try {
       await parseBatch(bytes, '0')
@@ -312,7 +327,17 @@ export async function runStep(bytes, parseBatch, notify, options = {}) {
   async function consume() {
     while (queue.length) await processBatch(queue.shift())
   }
-  await Promise.all(Array.from({ length: Math.min(queue.length, options.parallel || 2) }, consume))
+  const jobs = Array.from({ length: Math.min(queue.length, options.parallel || 2) }, consume)
+  try {
+    await Promise.all(jobs)
+  } catch (error) {
+    if (!small) throw error
+    // A valid small file may use relationships our partitioner can't preserve.
+    // Drain concurrent jobs before replacing all partial results with one import.
+    queue.length = 0
+    await Promise.allSettled(jobs)
+    await parseBatch(bytes, '0')
+  }
 }
 
 export function mergeStep(chunks) {

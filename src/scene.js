@@ -1,24 +1,26 @@
+import { align, bindNavigation } from './navigation.js'
 import { createBatches } from './batches'
 import * as T from 'three'
 import { FreeOrbitControls } from './free-orbit.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { geometry, materials, parts, boundaries, faceAt, faceKey } from './model'
+import { geometry, materials, opacityOf, parts, boundaries, faceAt, faceKey } from './model'
 
 const V = T.Vector3
-const orientation = new V(2.3, -2.1, 3)
 const sizeOf = (box) => box.getSize(new V()).length() || 1
 const dispose = (o) => {
   o.geometry?.dispose()
   o.material?.dispose()
 }
 
-export function createScene(host, model, onPick, onStats) {
+export function createScene(host, model, onPick, onStats, onView = () => {}) {
   const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true })
   const canvas = renderer.domElement
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
   host.append(canvas)
-  const scene = new T.Scene(),
-    camera = new T.OrthographicCamera()
+  const scene = new T.Scene()
+  let camera = new T.OrthographicCamera(),
+    standard = 6
+  const aligned = new T.Quaternion()
   camera.up.set(0, 0, 1)
   const controls = new FreeOrbitControls(camera, canvas)
   controls.zoomToCursor = true
@@ -42,6 +44,7 @@ export function createScene(host, model, onPick, onStats) {
     drag,
     frame,
     stats = ''
+  bindNavigation(controls, () => ({ inputMode: state?.inputMode, preview: !model.source }))
   function render() {
     renderer.render(scene, camera)
     const { calls, triangles } = renderer.info.render
@@ -62,6 +65,10 @@ export function createScene(host, model, onPick, onStats) {
     frame = requestAnimationFrame(render)
   }
   controls.addEventListener('change', () => {
+    if (standard !== null && 1 - Math.abs(camera.quaternion.dot(aligned)) > 1e-8) {
+      standard = null
+      onView(null, !!camera.isPerspectiveCamera)
+    }
     if (batches && state.mode === '材质') {
       batches.motion(true)
       clearTimeout(stopMotion)
@@ -84,26 +91,97 @@ export function createScene(host, model, onPick, onStats) {
       top: (h - 54) * scale,
       bottom: -(h + 54) * scale,
     })
+    if (camera.isPerspectiveCamera) {
+      camera.aspect = w / h
+      camera.setViewOffset(w, h, 0, 27, w, h)
+    }
     camera.updateProjectionMatrix()
     draw()
   }
   const observer = new ResizeObserver(resize)
   observer.observe(host)
-  function fit(direction = orientation) {
+  function frameObjects(ids, index = null) {
     const box = new T.Box3()
-    for (const o of objects.values()) if (o.visible) box.union(o.geometry.boundingBox)
-    if (box.isEmpty()) box.copy(bounds)
-    span = sizeOf(box) * 1.09
+    for (const [id, o] of objects)
+      if (o.visible && (!ids || ids.has(id))) box.union(o.geometry.boundingBox)
+    if (box.isEmpty()) {
+      if (ids) return
+      box.copy(bounds)
+    }
     const center = box.getCenter(new V())
+    // An axial view of a long part should fit its cross section, not its depth.
+    const axis = index ?? standard
+    const size = box.getSize(new V())
+    if (camera.isOrthographicCamera && axis !== null && axis < 6) {
+      size.setComponent([1, 1, 0, 0, 2, 2][axis], 0)
+    }
+    span = (size.length() || sizeOf(box)) * 1.09
+    const radius = camera.isPerspectiveCamera ? span * 1.6 : Math.max(span, sizeOf(bounds)) * 4
     camera.zoom = 1
-    camera.near = 0.001 * span
-    camera.far = 50 * span
-    camera.position.copy(center).addScaledVector(direction.clone().normalize(), span * 4)
-    camera.up.set(0, 0, 1)
-    camera.lookAt(center)
+    camera.near = span * 0.0001
+    camera.far = 50 * Math.max(span, sizeOf(bounds))
+    if (index !== null) {
+      align(camera, center, index, radius)
+      standard = index
+      aligned.copy(camera.quaternion)
+    } else {
+      camera.position.copy(center).addScaledVector(camera.getWorldDirection(new V()), -radius)
+    }
     controls.target.copy(center)
     controls.update()
     resize()
+    onView(standard, !!camera.isPerspectiveCamera)
+  }
+  function project(perspective) {
+    if (!!camera.isPerspectiveCamera === perspective) return
+    const prev = camera
+    const distance = prev.position.distanceTo(controls.target)
+    const height = perspective
+      ? (prev.top - prev.bottom) / prev.zoom
+      : prev.getViewSize(distance, new T.Vector2()).y
+    const fov = 38
+    camera = perspective ? new T.PerspectiveCamera(fov) : new T.OrthographicCamera()
+    camera.quaternion.copy(prev.quaternion)
+    camera.up.copy(prev.up)
+    camera.near = prev.near
+    camera.far = prev.far
+    const radius = perspective
+      ? height / (2 * Math.tan(T.MathUtils.degToRad(fov / 2)))
+      : Math.max(span, sizeOf(bounds)) * 4
+    camera.position.copy(controls.target).addScaledVector(prev.getWorldDirection(new V()), -radius)
+    controls.object = camera
+    resize()
+    if (!perspective) camera.zoom = (camera.top - camera.bottom) / height
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+    controls.update()
+    onView(standard, perspective)
+  }
+  function fit(index = 6) {
+    project(false)
+    frameObjects(null, index)
+  }
+  function navigate(action, value) {
+    if (action === 'view') return fit(value)
+    if (action === 'frame') return frameObjects()
+    if (action === 'focus') return frameObjects(state.selected)
+    if (action === 'projection') return project(!camera.isPerspectiveCamera)
+    if (action === 'opposite') {
+      if (standard !== null && standard < 6) return fit(standard ^ 1)
+      controls._rotateLeft(Math.PI)
+    } else if (action === 'zoom') {
+      if (value > 0) controls._dollyIn(0.8)
+      else controls._dollyOut(0.8)
+    } else {
+      const x = value === 4 ? -1 : value === 6 ? 1 : 0
+      const y = value === 2 ? -1 : value === 8 ? 1 : 0
+      if (action === 'pan') controls._pan(-x * 40, y * 40)
+      else {
+        controls._rotateLeft((-x * Math.PI) / 12)
+        controls._rotateUp((y * Math.PI) / 12)
+      }
+    }
+    controls.update()
   }
   function paint() {
     const { selected, mode, candidates, faces, trim, hidden, clip } = state
@@ -125,7 +203,8 @@ export function createScene(host, model, onPick, onStats) {
     for (const [id, o] of objects) {
       const { node } = o.userData
       const mat = o.material,
-        [metalness, roughness, opacity] = materials[node.material]
+        [metalness, roughness] = materials[node.material]
+      const opacity = selected.has(id) && state.opacity != null ? state.opacity : opacityOf(node)
       const mark = candidates?.has(id)
       o.visible = !hidden.has(id) || (trim === '去隐' && mark)
       const highlight = mark
@@ -142,10 +221,10 @@ export function createScene(host, model, onPick, onStats) {
       mat.emissiveIntensity = mark ? 0.36 : 0.13
       mat.metalness = highlight ? 0.3 : metalness
       mat.roughness = roughness
-      mat.opacity = mark ? 0.46 : hover?.has(id) ? 0.78 : opacity
+      mat.opacity = mark ? 0.46 : hover?.has(id) ? Math.min(0.78, opacity) : opacity
       mat.transparent = mat.opacity < 1
       mat.depthWrite = !mat.transparent
-      batches?.paint(o, !!highlight || selected.has(id) || mode !== '材质')
+      batches?.paint(o, mat.transparent || !!highlight || selected.has(id) || mode !== '材质')
       if (mode === '网格' && !o.userData.wire) {
         const wire = new T.Mesh(
           o.geometry,
@@ -205,8 +284,8 @@ export function createScene(host, model, onPick, onStats) {
     const first = !state
     let rebuild = first
     state = next
-    controls.enabled = state.tool !== '框选'
-    canvas.style.cursor = controls.enabled ? 'grab' : 'crosshair'
+    canvas.style.cursor = !model.source ? 'grab' : state.tool === '框选' ? 'crosshair' : 'default'
+    controls.touches.ONE = state.tool === '框选' ? -1 : T.TOUCH.ROTATE
     const ids = new Set()
     for (const node of parts(state.nodes)) {
       ids.add(node.id)
@@ -234,6 +313,7 @@ export function createScene(host, model, onPick, onStats) {
         objects.set(node.id, obj)
       }
       obj.userData.node = node
+      if (!model.source && state.drawCount != null) obj.geometry.setDrawRange(0, state.drawCount)
     }
     for (const [id, obj] of objects)
       if (!ids.has(id)) {
@@ -248,17 +328,21 @@ export function createScene(host, model, onPick, onStats) {
     }
     paint()
     if (first) fit()
+    else if (!model.source && rebuild) frameObjects()
   }
   const box = document.createElement('div')
   box.className = 'marquee'
   host.append(box)
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return
-    drag = [e.offsetX, e.offsetY]
-    if (state.tool === '框选') canvas.setPointerCapture(e.pointerId)
+    if (!model.source || e.altKey || e.button !== 0 || !e.isPrimary) {
+      drag = null
+      return
+    }
+    drag = [e.offsetX, e.offsetY, e.pointerId]
+    canvas.setPointerCapture(e.pointerId)
   })
   canvas.addEventListener('pointermove', (e) => {
-    if (!drag || state.tool !== '框选') return
+    if (!drag || drag[2] !== e.pointerId || (e.pointerType === 'touch' && state.tool !== '框选')) return
     Object.assign(box.style, {
       display: 'block',
       left: Math.min(drag[0], e.offsetX) + 'px',
@@ -272,7 +356,7 @@ export function createScene(host, model, onPick, onStats) {
     box.style.display = 'none'
   })
   canvas.addEventListener('pointerup', (e) => {
-    if (!drag) return
+    if (!drag || drag[2] !== e.pointerId) return
     box.style.display = 'none'
     const [x, y] = drag
     drag = null
@@ -288,7 +372,7 @@ export function createScene(host, model, onPick, onStats) {
         .intersectObjects(list, false)
         .find((hit) => renderer.clippingPlanes.every((p) => p.distanceToPoint(hit.point) >= 0))
       if (hit) hits.set(hit.object.userData.node.id, [faceAt(hit.object.geometry, hit.faceIndex)])
-    } else if (state.tool === '框选') {
+    } else if (e.pointerType !== 'touch' || state.tool === '框选') {
       const v = new V()
       for (const o of list) {
         const g = o.geometry,
@@ -297,6 +381,7 @@ export function createScene(host, model, onPick, onStats) {
           v.fromBufferAttribute(g.attributes.position, g.index.array[i])
           if (renderer.clippingPlanes.some((p) => p.distanceToPoint(v) < 0)) continue
           v.project(camera)
+          if (v.z < -1 || v.z > 1) continue
           const u = ((v.x + 1) * w) / 2,
             t = ((1 - v.y) * h) / 2
           if ((u - x) * (u - e.offsetX) <= 0 && (t - y) * (t - e.offsetY) <= 0) {
@@ -382,6 +467,7 @@ export function createScene(host, model, onPick, onStats) {
   return {
     update,
     fit,
+    navigate,
     exterior,
     snapshot,
     objects,

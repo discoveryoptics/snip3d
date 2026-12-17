@@ -32,8 +32,9 @@ import {
   FolderPlus,
 } from 'lucide-react'
 import { Brand } from './main'
+import { views, navigationKey } from './navigation'
 import { createScene } from './scene'
-import { parts, fmt, faceKey, materials, treeIndex, commit } from './model'
+import { parts, fmt, faceKey, opacityOf, materials, treeIndex, commit } from './model'
 import { save } from './storage'
 import { parse } from './load'
 import './editor.css'
@@ -80,6 +81,30 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
   const [trim, setTrim] = useState(''),
     [preview, setPreview] = useState(new Set()),
     [threshold, setThreshold] = useState(6)
+  const [standard, setStandard] = useState(6),
+    [perspective, setPerspective] = useState(false)
+  const [inputMode, setInputMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem('snip3d.navigation')
+      if (saved === 'trackpad' || saved === 'mouse') return saved
+    } catch {
+      /* Storage is optional in local file mode. */
+    }
+    return 'auto'
+  })
+  function changeDevice(e) {
+    const mode = e.target.value
+    setInputMode(mode)
+    e.target.blur()
+    try {
+      localStorage.setItem('snip3d.navigation', mode)
+    } catch {
+      /* Only apply to this session. */
+    }
+  }
+  const [opacity, setOpacity] = useState(null)
+  const sliding = useRef(false),
+    contextMenu = useRef()
   const [mode, setMode] = useState('材质'),
     [tool, setTool] = useState('点选'),
     [clip, setClip] = useState(null)
@@ -102,6 +127,8 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
   const { byId, children, hidden, collect } = useMemo(() => treeIndex(nodes), [nodes])
   const selected = collect(selection)
   const chosen = parts(nodes).filter((n) => selected.has(n.id))
+  const percent = chosen.length ? Math.round(100 * (1 - (opacity ?? opacityOf(chosen[0])))) : 0
+  const mixed = opacity == null && chosen.some((n) => opacityOf(n) !== opacityOf(chosen[0]))
   const primary = byId.get(selection[0])
   const faceMode = trim === '修面'
   const hiddenCount = parts(nodes).filter((n) => hidden.has(n.id)).length
@@ -197,7 +224,16 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
 
   useLayoutEffect(() => {
     try {
-      view.current = createScene(host.current, model, (...args) => pick.current(...args), setStats)
+      view.current = createScene(
+        host.current,
+        model,
+        (...args) => pick.current(...args),
+        setStats,
+        (index, isPerspective) => {
+          setStandard(index)
+          setPerspective(isPerspective)
+        },
+      )
     } catch {
       alert('无法启动 WebGL 2，请使用支持硬件加速的浏览器。')
       home()
@@ -206,8 +242,20 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
     return () => view.current.destroy()
   }, [])
   useLayoutEffect(() => {
-    view.current?.update({ selected, mode, faces, candidates, trim, hidden, clip, nodes, tool })
-  }, [selection, mode, faces, preview, trim, hidden, clip, nodes, tool])
+    view.current?.update({
+      selected,
+      mode,
+      faces,
+      candidates,
+      trim,
+      hidden,
+      clip,
+      nodes,
+      tool,
+      inputMode,
+      opacity,
+    })
+  }, [selection, mode, faces, preview, trim, hidden, clip, nodes, tool, inputMode, opacity])
 
   async function persist() {
     if (!view.current) return
@@ -233,23 +281,87 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
   useEffect(() => {
     persist()
   }, [history])
+  function visibility(action) {
+    if (action === 'show') {
+      if (hidden.size) edit(hidden, { hidden: false }, '全部显示')
+    } else if (chosen.length) {
+      if (action === 'hide') edit(new Set(selection), { hidden: true }, '隐藏选中')
+      else
+        change(
+          '孤立显示',
+          nodes.map((n) => ({ ...n, hidden: n.mesh != null && !selected.has(n.id) })),
+        )
+    }
+  }
+  function applyOpacity(percent) {
+    const value = (100 - percent) / 100
+    setOpacity(null)
+    if (chosen.some((n) => opacityOf(n) !== value))
+      edit(new Set(chosen.map((n) => n.id)), { opacity: value }, '修改透明度')
+  }
+  function showMenu(e) {
+    e.preventDefault()
+    if (locked || !contextMenu.current?.showPopover) return
+    const menu = contextMenu.current
+    menu.style.left = Math.max(0, Math.min(e.clientX, innerWidth - 190)) + 'px'
+    menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - 240)) + 'px'
+    menu.showPopover()
+  }
   useEffect(() => {
     function keys(e) {
-      if (document.querySelector('dialog,.shade') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))
+      if (
+        e.isComposing ||
+        e.defaultPrevented ||
+        sliding.current ||
+        document.querySelector('dialog[open],.shade') ||
+        contextMenu.current?.offsetWidth ||
+        e.target.isContentEditable ||
+        e.target.matches('input:not([type=range]),select,textarea')
+      )
         return
-      if (e.key === 'Escape') {
+      const key =
+        e.altKey && e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase()
+      const mod = e.ctrlKey || e.metaKey
+      if (mod && key === 'z' && !locked) {
+        e.preventDefault()
+        jump(history.at + (e.shiftKey ? 1 : -1))
+        return
+      }
+      if (e.target.matches('input[type=range]') && /^(arrow|home|end|page)/.test(key)) return
+      const command = navigationKey(e)
+      if (command) {
+        e.preventDefault()
+        view.current?.navigate(...command)
+        return
+      }
+      if (mod) return
+      if (key === 'escape') {
         cancel()
         select([])
         setTool('点选')
         setClip(null)
+        return
       }
-      if (e.key === 'f' || e.key === 'F') view.current.fit()
-      if (locked) return
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      if (key === 'b' && (!locked || faceMode)) {
+        setTool('框选')
+        return
+      }
+      if (locked || e.repeat) return
+      if (key === 'a') {
         e.preventDefault()
-        jump(history.at + (e.shiftKey ? 1 : -1))
+        select(
+          e.altKey
+            ? []
+            : parts(nodes)
+                .filter((n) => !hidden.has(n.id))
+                .map((n) => n.id),
+        )
+      } else if (key === 'h') {
+        e.preventDefault()
+        visibility(e.altKey ? 'show' : e.shiftKey ? 'isolate' : 'hide')
+      } else if (key === 'delete' || key === 'backspace' || key === 'x') {
+        if (selection.length) remove(selected)
       }
-      if (e.key === 'Delete' || e.key === 'Backspace') remove(selected)
     }
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
@@ -335,7 +447,7 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
   function polish(q) {
     run('正在更新曲面', async (progress, signal) => {
       if (q !== -1 && q !== 1 && !model.levels[q]) {
-        const data = await parse(model.source, q, progress, signal)
+        const data = await parse(model.source, q, progress, signal, !!model.progressive)
         if (
           data.meshes.length !== model.meshes.length ||
           data.meshes.some((m, i) => m.faces.length !== model.meshes[i].faces.length)
@@ -622,7 +734,29 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
           </div>
         </aside>
         <div className="viewport">
-          <div ref={host} className="canvas" />
+          <div ref={host} className="canvas" onContextMenu={showMenu} />
+          <div
+            popover="auto"
+            ref={contextMenu}
+            className="view-menu"
+            onClick={() => contextMenu.current.hidePopover()}
+          >
+            <button onClick={() => view.current.navigate('focus')} disabled={!chosen.length}>
+              聚焦选中 <kbd>.</kbd>
+            </button>
+            <button onClick={() => view.current.navigate('frame')}>
+              显示全景 <kbd>Home</kbd>
+            </button>
+            <button disabled={!chosen.length} onClick={() => visibility('hide')}>
+              隐藏选中 <kbd>H</kbd>
+            </button>
+            <button disabled={!chosen.length} onClick={() => visibility('isolate')}>
+              孤立显示 <kbd>Shift H</kbd>
+            </button>
+            <button disabled={!hidden.size} onClick={() => visibility('show')}>
+              全部显示 <kbd>Alt H</kbd>
+            </button>
+          </div>
           <div className="toptools">
             <div className="row">
               <button className="mobile" aria-label="装配结构" onClick={() => tabs('left')}>
@@ -635,7 +769,29 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
                   </button>
                 ))}
               </div>
-              <Icon label="适应视口 (F)" icon={Scan} onClick={() => view.current.fit()} />
+              <Icon label="适应视口 (Home)" icon={Scan} onClick={() => view.current.navigate('frame')} />
+              <button
+                className="projection"
+                title="切换正交与透视 (5)"
+                onClick={() => view.current.navigate('projection')}
+              >
+                {perspective ? '透视' : '正交'}
+              </button>
+            </div>
+            <div role="group" aria-label="标准视角" className="switch views">
+              {views.map(([name, , , key], i) => (
+                <button
+                  key={name}
+                  type="button"
+                  aria-label={name + '图'}
+                  aria-pressed={standard === i && !perspective}
+                  title={name + '图 · ' + key}
+                  className={standard === i && !perspective ? 'on' : ''}
+                  onClick={() => view.current.fit(i)}
+                >
+                  {i === 6 ? <Box size={15} /> : name[0]}
+                </button>
+              ))}
             </div>
             <div className="budget">
               <span
@@ -705,18 +861,13 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
                 label="隐藏选中"
                 icon={EyeOff}
                 disabled={!selection.length || locked}
-                onClick={() => edit(new Set(selection), { hidden: true }, '隐藏选中')}
+                onClick={() => visibility('hide')}
               />
               <Icon
                 label="孤立显示"
                 icon={Focus}
                 disabled={!chosen.length || locked}
-                onClick={() =>
-                  change(
-                    '孤立显示',
-                    nodes.map((n) => ({ ...n, hidden: n.mesh != null && !selected.has(n.id) })),
-                  )
-                }
+                onClick={() => visibility('isolate')}
               />
             </div>
             <div className="floating trims">
@@ -800,13 +951,50 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
                       材质
                       <select
                         value={chosen[0].material}
-                        onChange={(e) => edit(selected, { material: e.target.value }, '修改材质')}
+                        onChange={(e) =>
+                          edit(selected, { material: e.target.value, opacity: undefined }, '修改材质')
+                        }
                       >
                         {Object.keys(materials).map((m) => (
                           <option key={m}>{m}</option>
                         ))}
                       </select>
                     </label>
+                    <div className="opacity-field">
+                      <div className="row">
+                        <label htmlFor="transparency">透明度</label>
+                        <span>{mixed ? '多种值' : percent + '%'}</span>
+                      </div>
+                      <input
+                        id="transparency"
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value={percent}
+                        aria-valuetext={mixed ? '多种值' : percent + '%'}
+                        onPointerDown={(e) => {
+                          if (e.button === 0) {
+                            sliding.current = true
+                            e.currentTarget.setPointerCapture(e.pointerId)
+                          }
+                        }}
+                        onChange={(e) => {
+                          const value = e.currentTarget.valueAsNumber
+                          if (sliding.current) setOpacity((100 - value) / 100)
+                          else applyOpacity(value)
+                        }}
+                        onPointerUp={(e) => {
+                          if (sliding.current && opacity !== null)
+                            applyOpacity(e.currentTarget.valueAsNumber)
+                          sliding.current = false
+                        }}
+                        onLostPointerCapture={() => {
+                          sliding.current = false
+                          setOpacity(null)
+                        }}
+                      />
+                    </div>
                     <button className="danger" onClick={() => remove(selected)}>
                       <Trash2 size={15} />
                       删除选中
@@ -870,7 +1058,19 @@ export function Editor({ model, history: initial, restored, home, run, alert, gu
       </div>
       <footer>
         <span>{status}</span>
-        <span>左键旋转 · 右键平移 · 滚轮缩放</span>
+        <span className="nav-hint">
+          {inputMode === 'trackpad'
+            ? '双指旋转 · Shift + 双指平移 · 捏合缩放'
+            : '中键旋转 · Shift + 中键平移 · 滚轮缩放'}
+        </span>
+        <label className="nav-input">
+          导航
+          <select aria-label="导航设备" value={inputMode} onChange={changeDevice}>
+            <option value="auto">自动识别</option>
+            <option value="mouse">鼠标</option>
+            <option value="trackpad">触控板</option>
+          </select>
+        </label>
         <span>单位 mm</span>
       </footer>
     </div>

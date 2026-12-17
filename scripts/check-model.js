@@ -33,12 +33,14 @@ if (parentPort) {
           worker.terminate()
           if (data.error || (expected && expected !== data.meshes.length))
             return reject(Error(data.error || 'Unexpected number of parts'))
+          if (!expected) chunks.clear()
           chunks.set(key, data)
           resolve(data.meshes.reduce((sum, m) => sum + m.t.length / 3, 0))
         })
       }),
     (stats) =>
       console.log(stats.done, '/', stats.batches, stats.parts, 'parts', stats.triangles, 'triangles'),
+    { progressive: true },
   )
   const data = mergeStep(chunks)
   const nodes = structure(data, null, 'test.step')

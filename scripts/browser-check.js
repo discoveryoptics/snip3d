@@ -81,12 +81,12 @@ try {
     log(await page.locator('.budget').innerText())
   }
   await page.locator('input[type=file]').setInputFiles(input)
-  if (hd) {
+  if (hd || process.env.OUT) {
     await page.waitForSelector('.import-preview canvas,.editor canvas,[role=alert]', { timeout: 120000 })
     await page.evaluate(
       () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
     )
-    log('preview', await page.locator('[role=status]').allInnerTexts())
+    log('preview', await page.locator('.import-stats').allInnerTexts())
     if (process.env.OUT) await page.screenshot({ path: process.env.OUT + '/preview.png' })
   }
   await ready()
@@ -145,7 +145,7 @@ try {
     await page.mouse.move(x, y)
     if (await page.evaluate(() => window.draws.length)) {
       for (let attempt = 0; attempt < 45; attempt++) {
-        await page.mouse.wheel(0, -10)
+        await page.mouse.wheel(0, -100)
         await page.waitForTimeout(100)
         if (
           await page.evaluate((total) => window.draws.some((n) => n > 0 && n < total), stats.triangles)
@@ -157,9 +157,9 @@ try {
       log('orbit', draws.slice(-6))
       assert(draws.some((n) => n > 0 && n < stats.triangles))
       assert.equal(draws.at(-1), stats.triangles)
-      await page.mouse.down()
+      await page.mouse.down({ button: 'middle' })
       await page.mouse.move(x + 20, y + 12, { steps: 4 })
-      await page.mouse.up()
+      await page.mouse.up({ button: 'middle' })
       await page.waitForTimeout(350)
       const rotated = await page.evaluate((start) => window.draws.slice(start), draws.length)
       assert(rotated.some((n) => n > 0 && n < stats.triangles))
