@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { OrthographicCamera, Vector3 } from 'three'
 import { FreeOrbitControls } from '../src/free-orbit.js'
-import { align, navigationKey, wheelAction } from '../src/navigation.js'
+import { align, navigationKey, wheelAction, dragAction, viewKey } from '../src/navigation.js'
 import { previewSteps } from '../src/preview.js'
 import { opacityOf } from '../src/model.js'
 
@@ -40,6 +40,45 @@ test('Wheel navigation respects device overrides, pinch and Shift pan', () => {
   assert.equal(wheelAction({ ...swipe, deltaY: 100 }, 'trackpad'), 'orbit')
   assert.equal(wheelAction({ ...swipe, ctrlKey: true }, 'trackpad'), 'zoom')
   assert.equal(wheelAction({ ...swipe, shiftKey: true }, 'trackpad'), 'pan')
+})
+
+test('Navigation profiles distinguish modified drags, two-finger swipes and pinches', () => {
+  const swipe = { deltaX: 3, deltaY: 5, deltaMode: 0 }
+  for (const [profile, perspective, expected] of [
+    ['blender', false, ['orbit', 'pan', 'zoom']],
+    ['fusion', false, ['pan', 'orbit', 'zoom']],
+    ['solidworks', false, ['orbit', 'zoom', 'pan']],
+    ['rhino', false, ['pan', 'pan', 'zoom']],
+    ['rhino', true, ['orbit', 'pan', 'zoom']],
+  ]) {
+    for (const [i, keys] of [{}, { shiftKey: true }, { ctrlKey: true }].entries()) {
+      assert.equal(dragAction(keys, profile, perspective), expected[i])
+      assert.equal(
+        wheelAction({ ...swipe, ...keys }, 'trackpad', profile, perspective, true),
+        expected[i],
+      )
+    }
+    assert.equal(wheelAction({ ...swipe, ctrlKey: true }, 'trackpad', profile, perspective), 'zoom')
+    assert.equal(wheelAction(swipe, 'mouse', profile), 'zoom')
+  }
+  assert.equal(dragAction({ ctrlKey: true, shiftKey: true }, 'rhino', false), 'orbit')
+})
+
+test('Profile shortcuts agree with the view toolbar and preserve the default keys', () => {
+  for (let i = 0; i < 7; i++) {
+    const key = i + 1
+    assert.equal(viewKey(i, 'solidworks'), 'Ctrl+' + key)
+    assert.deepEqual(navigationKey({ code: 'Digit' + key, ctrlKey: true }, 'solidworks'), [
+      'view',
+      i,
+    ])
+  }
+  assert.deepEqual(navigationKey({ code: 'KeyF', key: 'f' }, 'blender'), ['view', 6])
+  assert.deepEqual(navigationKey({ code: 'KeyF' }, 'solidworks'), ['frame'])
+  assert.deepEqual(navigationKey({ code: 'F6' }, 'fusion'), ['frame'])
+  assert.deepEqual(navigationKey({ code: 'KeyE', shiftKey: true, ctrlKey: true }, 'rhino'), [
+    'frame',
+  ])
 })
 
 test('Single-solid presentation adds whole triangles without duplicating buffers', () => {

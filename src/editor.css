@@ -648,13 +648,34 @@ aside .search {
   display: flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
 }
 .nav-input select {
-  padding: 1px 3px;
-  background: transparent;
-  color: inherit;
+  padding: 2px 4px;
+  background: #22272e;
+  color: #c5ccd6;
   border: 0;
+  border-radius: 4px;
   font-size: 12px;
+  cursor: pointer;
+}
+@media (max-width: 840px) {
+  .editor .nav-hint {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .editor footer {
+    padding: 0 8px;
+    gap: 4px;
+  }
+  .editor footer > span:last-child {
+    display: none;
+  }
+  .nav-input {
+    font-size: 0;
+    gap: 0;
+  }
 }
 .view-menu:popover-open {
   display: block;

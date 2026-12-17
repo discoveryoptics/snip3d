@@ -448,6 +448,12 @@ dialog::backdrop,
 dialog .row {
   justify-content: space-between;
 }
+.guide-version {
+  margin-left: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
 h3 {
   font-size: 14px;
   margin: 21px 0 7px;

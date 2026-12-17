@@ -35,10 +35,10 @@ import {
   ArrowLeft,
   FolderPlus,
 } from 'lucide-react'
-import { usePreference } from './preferences'
+import { profiles } from './profiles'
 import { BackgroundPicker, useImageUrl } from './background'
 import { Brand } from './main'
-import { views, navigationKey } from './navigation'
+import { views, viewKey, navigationKey } from './navigation'
 import { axisColors } from './section'
 import { createScene } from './scene'
 import { parts, fmt, faceKey, opacityOf, materials, treeIndex, commit } from './model'
@@ -144,6 +144,10 @@ export function Editor({
   changeBackground,
   lighting,
   setLighting,
+  profile,
+  setProfile,
+  inputMode,
+  setInputMode,
 }) {
   const imageUrl = useImageUrl(background.file)
   const [history, setHistory] = useState(initial),
@@ -154,21 +158,23 @@ export function Editor({
     [threshold, setThreshold] = useState(6)
   const [standard, setStandard] = useState(6),
     [perspective, setPerspective] = useState(false)
-  const [inputMode, setInputMode] = usePreference('navigation', ['auto', 'trackpad', 'mouse'])
-  function changeDevice(e) {
-    setInputMode(e.target.value)
-    e.target.blur()
-  }
   const [opacity, setOpacity] = useState(null)
   const sliding = useRef(false),
-    contextMenu = useRef()
+    contextMenu = useRef(),
+    rightClick = useRef()
   const [mode, setMode] = useState('材质'),
     [tool, setTool] = useState('点选'),
-    [clip, setClip] = useState(null),
+    [section, setSection] = useState(
+      initial.section ?? {
+        enabled: false,
+        limits: [0, 0, 0, 100, 100, 100],
+      },
+    ),
     [clipHandle, setClipHandle] = useState(null)
+  const clip = section.enabled ? section.limits : null
   function closeClip() {
     setClipHandle(null)
-    setClip(null)
+    if (section.enabled) setSection({ ...section, enabled: false })
   }
   function releaseClip(index) {
     // The previous slider blurs *after* the next slider's pointerdown.
@@ -350,6 +356,7 @@ export function Editor({
       nodes,
       tool,
       inputMode,
+      profile,
       lighting,
       opacity,
     })
@@ -366,6 +373,7 @@ export function Editor({
     nodes,
     tool,
     inputMode,
+    profile,
     lighting,
     opacity,
   ])
@@ -381,7 +389,7 @@ export function Editor({
       0,
     )
     try {
-      await save(model, history, view.current.snapshot(), count, full)
+      await save(model, { ...history, section }, view.current.snapshot(), count, full)
       if (id !== saveId.current) return
       setStatus('已保存至本地')
     } catch {
@@ -392,8 +400,10 @@ export function Editor({
     }
   }
   useEffect(() => {
-    persist()
-  }, [history])
+    // Store view settings alongside the model's undo stack, outside its steps.
+    // A drag can fire dozens of input events. Snapshot only after release.
+    if (clipHandle == null) persist()
+  }, [history, section, clipHandle])
   function visibility(action) {
     if (action === 'show') {
       if (hidden.size) edit(hidden, { hidden: false }, '全部显示')
@@ -446,7 +456,7 @@ export function Editor({
         return
       }
       if (e.target.matches('input[type=range]') && /^(arrow|home|end|page)/.test(key)) return
-      const command = navigationKey(e)
+      const command = navigationKey(e, profile)
       if (command) {
         e.preventDefault()
         view.current?.navigate(...command)
@@ -893,7 +903,29 @@ export function Editor({
           <div
             ref={host}
             className="canvas"
-            onContextMenu={showMenu}
+            onContextMenu={(e) => {
+              if (profile === 'rhino' && e.button === 2) e.preventDefault()
+              else showMenu(e)
+            }}
+            onPointerDown={(e) => {
+              if (profile === 'rhino' && e.button === 2)
+                rightClick.current = { x: e.clientX, y: e.clientY }
+            }}
+            onPointerMove={(e) => {
+              const p = rightClick.current
+              if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 4) rightClick.current = null
+            }}
+            onPointerUp={(e) => {
+              if (e.button === 2 && rightClick.current) showMenu(e)
+              rightClick.current = null
+            }}
+            onPointerCancel={() => {
+              rightClick.current = null
+            }}
+            onAuxClick={(e) => {
+              if (profile === 'fusion' && e.button === 1 && e.detail === 2)
+                view.current.navigate('frame')
+            }}
             onDoubleClick={immersive ? restoreInterface : undefined}
           />
           <div
@@ -943,13 +975,13 @@ export function Editor({
             </div>
             <div className="view-options">
               <div role="group" aria-label="标准视角" className="switch views">
-                {views.map(([name, , , key], i) => (
+                {views.map(([name], i) => (
                   <button
                     key={name}
                     type="button"
                     aria-label={name + '图'}
                     aria-pressed={standard === i && !perspective}
-                    title={name + '图 · ' + key}
+                    title={name + '图 · ' + viewKey(i, profile)}
                     className={standard === i && !perspective ? 'on' : ''}
                     onClick={() => view.current.fit(i)}
                   >
@@ -1048,7 +1080,7 @@ export function Editor({
                         const value = +e.target.value,
                           next = clip.slice()
                         next[j] = j < 3 ? Math.min(value, next[i + 3]) : Math.max(value, next[i])
-                        setClip(next)
+                        setSection({ enabled: true, limits: next })
                       }}
                     />
                   ))}
@@ -1075,7 +1107,7 @@ export function Editor({
                 label="剖切箱"
                 icon={ScanLine}
                 active={clip}
-                onClick={() => (clip ? closeClip() : setClip([0, 0, 0, 100, 100, 50]))}
+                onClick={() => (clip ? closeClip() : setSection({ ...section, enabled: true }))}
               />
               <Icon
                 label="隐藏选中"
@@ -1261,14 +1293,36 @@ export function Editor({
       </div>
       <footer>
         <span>{status}</span>
-        <span className="nav-hint">
-          {inputMode === 'trackpad'
-            ? '双指旋转 · Shift + 双指平移 · 捏合缩放'
-            : '中键旋转 · Shift + 中键平移 · 滚轮缩放'}
+        <span className="nav-hint" title={profiles[profile].keys}>
+          {inputMode === 'trackpad' ? profiles[profile].trackpad : profiles[profile].mouse}
         </span>
         <label className="nav-input">
-          导航
-          <select aria-label="导航设备" value={inputMode} onChange={changeDevice}>
+          操作
+          <select
+            aria-label="操作模式"
+            value={profile}
+            onChange={(e) => {
+              setProfile(e.target.value)
+              e.target.blur()
+            }}
+          >
+            {Object.entries(profiles).map(([id, item]) => (
+              <option key={id} value={id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="nav-input">
+          设备
+          <select
+            aria-label="导航设备"
+            value={inputMode}
+            onChange={(e) => {
+              setInputMode(e.target.value)
+              e.target.blur()
+            }}
+          >
             <option value="auto">自动识别</option>
             <option value="mouse">鼠标</option>
             <option value="trackpad">触控板</option>

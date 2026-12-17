@@ -62,6 +62,10 @@ try {
       return alpha
     })
   await click('剖切箱')
+  const limits = () => $('.clipping input').evaluateAll((inputs) => inputs.map((el) => +el.value))
+  const full = [0, 100, 0, 100, 0, 100]
+  assert.deepEqual(await limits(), full)
+  assert.equal(await digest(), original)
   for (const name of ['X下限', 'X下限', 'Y下限', 'Z下限', 'X上限', 'Y上限', 'Z上限', 'X下限']) {
     const slider = page.getByRole('slider', { name })
     const { x, y, width, height } = await slider.boundingBox()
@@ -123,6 +127,11 @@ try {
       assert.equal(await digest(), original)
     }
   console.log('All six clipping handles, keyboard, release and full geometry OK', errors)
+  await click('剖切箱')
+  const saved = await limits()
+  assert(saved.every((value, i) => value !== full[i]))
+  assert.equal(await $('.history button').count(), 1)
+  await click('关闭剖切')
   await click('背景')
   await $('.background-picker input').setInputFiles('public/bearing.png')
   await $('.viewport.bg-custom').waitFor()
@@ -134,12 +143,23 @@ try {
       i % 2 ? 'public/bearing.step' : 'public/motor.step',
     )
     await ready()
+    if (i === 2) {
+      await click('剖切箱')
+      assert.deepEqual(await limits(), full)
+      await page.getByRole('slider', { name: 'Z上限' }).press('ArrowLeft')
+      assert.deepEqual(await limits(), [0, 100, 0, 100, 0, 99])
+    }
     await home()
     await $('.cards .open-model')
       .nth(i - 1)
       .waitFor()
   }
   await page.reload()
+  await $('.cards .open-model').nth(6).waitFor()
+  await $('.cards .open-model').nth(5).click()
+  await ready()
+  assert.deepEqual(await limits(), [0, 100, 0, 100, 0, 99])
+  await home()
   await $('.cards .open-model').nth(6).waitFor()
   const cards = await page.evaluate(async () => {
     const get = (request) =>
@@ -231,6 +251,11 @@ try {
   await ready()
   await $('.viewport.bg-custom').waitFor()
   assert.equal(await digest(), original)
+  assert.equal(await $('.clipping').count(), 0)
+  await click('剖切箱')
+  assert.deepEqual(await limits(), saved)
+  await click('关闭剖切')
+  console.log('Independent section settings restored for open and closed boxes')
   await click('背景')
   await click('移除')
   await $('.viewport.bg-black').waitFor()

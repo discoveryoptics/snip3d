@@ -19,8 +19,21 @@ export function align(camera, target, index, radius) {
   camera.updateMatrixWorld()
 }
 
-export function navigationKey(e) {
+export function viewKey(index, profile) {
+  return profile === 'solidworks' ? 'Ctrl+' + (index + 1) : views[index][3]
+}
+
+export function navigationKey(e, profile = 'blender') {
   const digits = /^(?:Numpad|Digit)(\d)$/.exec(e.code)?.[1]
+  const mod = e.ctrlKey || e.metaKey
+  if (!e.altKey) {
+    if (profile === 'solidworks') {
+      if (mod && !e.shiftKey && digits >= 1 && digits <= 7) return ['view', Number(digits) - 1]
+      if (!mod && e.code === 'KeyF') return ['frame']
+    }
+    if (profile === 'fusion' && !mod && e.code === 'F6') return ['frame']
+    if (profile === 'rhino' && mod && e.shiftKey && e.code === 'KeyE') return ['frame']
+  }
   const reverse = e.ctrlKey || e.shiftKey
   if (e.metaKey || e.altKey) return
   if (['1', '3', '7'].includes(digits))
@@ -38,25 +51,57 @@ export function navigationKey(e) {
 
 // WheelEvent has no device identifier. Users can override the heuristic for
 // high-resolution mice and touchpads that report only integral wheel ticks.
-export function wheelAction(e, mode) {
-  if (e.ctrlKey || e.metaKey) return 'zoom'
-  if (e.shiftKey) return 'pan'
-  if (mode === 'mouse') return 'zoom'
-  if (mode === 'trackpad') return 'orbit'
+export function wheelAction(
+  e,
+  mode,
+  profile = 'blender',
+  perspective = false,
+  controlDown = false,
+) {
+  // Chromium emits Ctrl+wheel for a pinch without a physical Control keydown.
+  if (e.ctrlKey && !controlDown) return 'zoom'
   const y = Math.abs(e.deltaY)
-  return e.deltaMode === 0 && (e.deltaX || y < 40 || (y % 100 && y % 120 && y % 40)) ? 'orbit' : 'zoom'
+  const swipe =
+    mode === 'trackpad' ||
+    (mode !== 'mouse' &&
+      e.deltaMode === 0 &&
+      (e.deltaX || y < 40 || (y % 100 && y % 120 && y % 40)))
+  if (!swipe) return profile === 'blender' && e.shiftKey ? 'pan' : 'zoom'
+  return dragAction(e, profile, perspective)
+}
+
+export function dragAction(e, profile, perspective) {
+  const mod = e.ctrlKey || e.metaKey
+  if (profile === 'solidworks') return mod ? 'pan' : e.shiftKey ? 'zoom' : 'orbit'
+  if (profile === 'rhino' && mod && e.shiftKey) return 'orbit'
+  if (mod) return 'zoom'
+  if (profile === 'fusion') return e.shiftKey ? 'orbit' : 'pan'
+  if (profile === 'rhino' && !perspective) return 'pan'
+  return e.shiftKey ? 'pan' : 'orbit'
+}
+
+function mouseBinding(action, e) {
+  if (action === 'zoom') return MOUSE.DOLLY
+  // OrbitControls swaps PAN and ROTATE whenever a modifier is held.
+  const swapped = Boolean(e.ctrlKey || e.metaKey || e.shiftKey)
+  return (action === 'pan') !== swapped ? MOUSE.PAN : MOUSE.ROTATE
 }
 
 export function bindNavigation(controls, options) {
   const canvas = controls.domElement
-  controls.mouseButtons.RIGHT = -1
   canvas.addEventListener(
     'pointerdown',
     (e) => {
       if (e.pointerType === 'touch') return
-      const action = e.ctrlKey || e.metaKey ? MOUSE.DOLLY : MOUSE.ROTATE
+      const { profile, preview } = options()
+      const action = mouseBinding(dragAction(e, profile, controls.object.isPerspectiveCamera), e)
       controls.mouseButtons.MIDDLE = action
-      controls.mouseButtons.LEFT = e.altKey || options().preview ? action : -1
+      controls.mouseButtons.RIGHT = profile === 'rhino' ? action : -1
+      controls.mouseButtons.LEFT = e.altKey
+        ? action
+        : preview
+          ? mouseBinding(dragAction(e, 'blender'), e)
+          : -1
       if (e.button === 1 || e.altKey) e.preventDefault()
     },
     true,
@@ -64,7 +109,14 @@ export function bindNavigation(controls, options) {
   canvas.addEventListener(
     'wheel',
     (e) => {
-      const action = wheelAction(e, options().inputMode)
+      const { inputMode, profile } = options()
+      const action = wheelAction(
+        e,
+        inputMode,
+        profile,
+        controls.object.isPerspectiveCamera,
+        controls._controlActive,
+      )
       if (action === 'zoom') return
       e.preventDefault()
       e.stopImmediatePropagation()

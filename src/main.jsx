@@ -19,6 +19,8 @@ import {
   Mouse,
 } from 'lucide-react'
 import { usePreference } from './preferences'
+import { profiles } from './profiles'
+import { version } from '../package.json'
 import { load, samples } from './load'
 import { recent, restore, deleteCachedModel, readBackground, saveBackground } from './storage'
 import { formatSize } from './usage.js'
@@ -324,14 +326,15 @@ function Launch({ open, guide, records, imageSize, remove }) {
           <ShieldCheck size={16} />
           模型仅在本地浏览器中处理
         </span>
-        <small>Snip3D &nbsp; v1.1.1</small>
+        <small>Snip3D &nbsp; v{version}</small>
       </footer>
       {deleting && <DeleteDialog card={deleting} remove={remove} close={() => setDeleting(null)} />}
     </div>
   )
 }
 
-function Guide({ close }) {
+function Guide({ close, profile }) {
+  const controls = profiles[profile]
   const ref = useRef()
   useEffect(() => {
     ref.current.showModal()
@@ -339,7 +342,9 @@ function Guide({ close }) {
   return (
     <dialog ref={ref} onClose={close}>
       <div className="row">
-        <h2>使用指南</h2>
+        <h2>
+          使用指南 <small className="guide-version">v{version}</small>
+        </h2>
         <button title="关闭" onClick={close}>
           <X />
         </button>
@@ -354,15 +359,18 @@ function Guide({ close }) {
       </p>
       <h3>
         <Mouse />
-        视口与选择
+        视口与选择 · {controls.name}
       </h3>
       <p>
-        中键拖动旋转，Shift + 中键平移，滚轮或 Ctrl + 中键缩放。没有中键时可用 Alt + 左键代替。
-        左键点选、拖动框选，按住 Shift 增减选中项。右键打开视口菜单。
+        在编辑器底部选择操作模式和设备。默认使用 Blender，切换后会在此浏览器中记住选择。
+        左键点选或拖动框选，Shift 增减选中项，单击右键打开菜单。滚轮缩放，Alt + 左键可代替中键。
       </p>
       <p>
-        触控板双指滑动旋转，Shift + 双指平移，捏合或 Ctrl / ⌘ +
-        双指缩放。识别不准时可在底部导航切换设备。
+        {controls.mouse}
+        <br />
+        {controls.trackpad}
+        <br />
+        {controls.keys}。
       </p>
       <h3>视口光照与操作历史</h3>
       <p>
@@ -378,12 +386,13 @@ function Guide({ close }) {
       <p>点击顶栏的「沉浸显示」隐藏所有界面元素。拖动可旋转模型，按 Esc 或双击视口恢复原布局。</p>
       <h3>背景与剖切</h3>
       <p>
-        点击视口上方的背景按钮，选择纯黑、虚空或本地图片。开启剖切箱后，拖动 X、Y、Z
+        点击视口上方的背景按钮，选择纯黑、虚空或本地图片。剖切箱各轴初始范围为 0% 至
+        100%，开关和范围按模型单独保存。拖动 X、Y、Z
         的上下限滑块可预览延伸至视口边缘的切割面。不透明度为 30%，松开后切割面消失，保留剖切结果。
       </p>
       <h3>正交视角</h3>
       <p>
-        数字键或小键盘 1 前视、3 右视、7 俯视。加 Ctrl 或 Shift 切到后视、左视、仰视。5
+        数字键或小键盘 1 前视、3 右视、7 俯视。加 Shift 切到后视、左视、仰视。5
         切换正交与透视，左下角坐标系同步切换，透视时轴端近大远小。9 翻转，2 / 4 / 6 / 8 旋转，+ / −
         缩放。
       </p>
@@ -402,7 +411,7 @@ function Guide({ close }) {
         快捷键
       </h3>
       <p>
-        Home 显示全部　. 聚焦选中　F 等轴测　B 框选
+        Home 显示全部　. 聚焦选中　{profile === 'solidworks' ? 'Ctrl + 7' : 'F'} 等轴测　B 框选
         <br />A 全选　Alt + A 取消选择　X / Delete 删除　Esc 退出
         <br />H 隐藏　Shift + H 孤立　Alt + H 全部显示
         <br />⌘ / Ctrl + Z 撤销　⌘ / Ctrl + Shift + Z 重做
@@ -411,7 +420,7 @@ function Guide({ close }) {
   )
 }
 
-function ImportPreview({ meshes, drawCount, lighting }) {
+function ImportPreview({ meshes, drawCount, lighting, profile, inputMode }) {
   const host = useRef(),
     scene = useRef(),
     model = useRef({ meshes: [] })
@@ -436,6 +445,8 @@ function ImportPreview({ meshes, drawCount, lighting }) {
         drawCount: model.current.drawCount,
         mode: '材质',
         lighting,
+        profile,
+        inputMode,
         selected: new Set(),
         faces: new Set(),
         hidden: new Set(),
@@ -455,7 +466,7 @@ function ImportPreview({ meshes, drawCount, lighting }) {
   return <div className="import-preview" ref={host} aria-label="已导入零件预览" />
 }
 
-function Progress({ busy, cancel, lighting }) {
+function Progress({ busy, cancel, lighting, profile, inputMode }) {
   const { title, value, stats, stage, started, preview, drawCount, importing } = busy
   const dialog = useRef()
   useEffect(() => {
@@ -472,6 +483,8 @@ function Progress({ busy, cancel, lighting }) {
         {preview?.length > 0 ? (
           <ImportPreview
             lighting={lighting}
+            profile={profile}
+            inputMode={inputMode}
             key={!!stats.display}
             meshes={preview}
             drawCount={drawCount}
@@ -518,7 +531,14 @@ function Progress({ busy, cancel, lighting }) {
 }
 
 function App() {
-  const [lighting, setLighting] = usePreference('lighting', ['snip3d', 'blender', 'fusion', 'moonlight'])
+  const [profile, setProfile] = usePreference('profile', Object.keys(profiles))
+  const [inputMode, setInputMode] = usePreference('navigation', ['auto', 'trackpad', 'mouse'])
+  const [lighting, setLighting] = usePreference('lighting', [
+    'snip3d',
+    'blender',
+    'fusion',
+    'moonlight',
+  ])
   const [project, setProject] = useState(),
     [records, setRecords] = useState([]),
     [help, setHelp] = useState(false)
@@ -595,6 +615,11 @@ function App() {
     <>
       {project ? (
         <project.Editor
+          key={project.model.id}
+          profile={profile}
+          setProfile={setProfile}
+          inputMode={inputMode}
+          setInputMode={setInputMode}
           lighting={lighting}
           setLighting={setLighting}
           background={background}
@@ -606,10 +631,12 @@ function App() {
       ) : (
         <Launch imageSize={imageSize} open={open} records={records} remove={remove} {...common} />
       )}
-      {help && <Guide close={() => setHelp(false)} />}
+      {help && <Guide profile={profile} close={() => setHelp(false)} />}
       {busy && (
         <Progress
           lighting={lighting}
+          profile={profile}
+          inputMode={inputMode}
           busy={busy}
           cancel={() => {
             abort.current.abort()

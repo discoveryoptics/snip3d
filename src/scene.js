@@ -78,6 +78,7 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
     stats = ''
   bindNavigation(controls, () => ({
     inputMode: state?.inputMode,
+    profile: state?.profile,
     preview: !model.source || state?.immersive,
   }))
   function render() {
@@ -224,8 +225,9 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
   }
   function paint() {
     const { selected, mode, candidates, faces, trim, hidden, clip } = state
-    renderer.clippingPlanes = sectionPlanes(bounds, clip)
     const handle = state.immersive ? null : state.clipHandle
+    const cutting = clip?.some((value, i) => value !== (i < 3 ? 0 : 100))
+    renderer.clippingPlanes = cutting || handle != null ? sectionPlanes(bounds, clip) : []
     if (handle != null && !guide) {
       guide = createSectionGuide()
       scene.add(guide.plane)
