@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ChevronLeft,
   History,
+  Trash2,
   Box,
   X,
   Clock3,
@@ -19,7 +20,7 @@ import {
 } from 'lucide-react'
 import { usePreference } from './preferences'
 import { load, samples } from './load'
-import { recent, restore, readBackground, saveBackground } from './storage'
+import { recent, restore, deleteCachedModel, readBackground, saveBackground } from './storage'
 import { formatSize } from './usage.js'
 import { fmt, structure } from './model'
 import logo from './logo.svg'
@@ -83,7 +84,61 @@ function Artwork() {
   )
 }
 
-function Launch({ open, guide, records, imageSize }) {
+function DeleteDialog({ card, close, remove }) {
+  const dialog = useRef()
+  const [pending, setPending] = useState(false)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    dialog.current.showModal()
+  }, [])
+  async function confirmDelete() {
+    setPending(true)
+    setFailed(false)
+    try {
+      await remove(card.id)
+      dialog.current.close()
+    } catch {
+      setFailed(true)
+      setPending(false)
+    }
+  }
+  return (
+    <dialog
+      ref={dialog}
+      className="delete-dialog"
+      aria-labelledby="delete-title"
+      aria-describedby="delete-note"
+      onClose={close}
+      onCancel={(event) => {
+        if (pending) event.preventDefault()
+      }}
+    >
+      <h1 id="delete-title">删除本地缓存？</h1>
+      <div className="delete-model">
+        <img src={card.thumbnail} alt="" />
+        <div>
+          <strong>{card.name}</strong>
+          <small>{card.bytes == null ? '占用未知' : '预计释放 ' + formatSize(card.bytes)}</small>
+        </div>
+      </div>
+      <p id="delete-note">
+        此模型的本地缓存和编辑历史将被永久删除。原始文件、其他模型和共用背景不受影响。
+      </p>
+      {failed && <p role="alert">删除失败，缓存已保留，请重试。</p>}
+      <form method="dialog">
+        <button autoFocus disabled={pending}>
+          取消
+        </button>
+        <button type="button" disabled={pending} onClick={confirmDelete}>
+          {pending ? '正在删除…' : '确认删除'}
+        </button>
+      </form>
+    </dialog>
+  )
+}
+
+function Launch({ open, guide, records, imageSize, remove }) {
+  const [deleting, setDeleting] = useState(null)
   const total = records.reduce((sum, card) => sum + (card.bytes ?? 0), imageSize)
   const picker = useRef(),
     [over, setOver] = useState(false),
@@ -212,7 +267,11 @@ function Launch({ open, guide, records, imageSize }) {
             <History size={20} />
             最近编辑
           </h2>
-          <span className="cache-total" title="含源文件、网格、编辑历史、缩略图和共用背景图片的估算大小">
+          <span
+            className="cache-total"
+            aria-live="polite"
+            title="含源文件、网格、编辑历史、缩略图和共用背景图片的估算大小"
+          >
             {records.length} 个模型{imageSize > 0 && ' · 背景 ' + formatSize(imageSize)} · 缓存共约{' '}
             <b>{formatSize(total)}</b>
           </span>
@@ -220,26 +279,37 @@ function Launch({ open, guide, records, imageSize }) {
         {records.length ? (
           <div className="cards">
             {records.map((r) => (
-              <button key={r.id} onClick={() => open({ restore: r.id })}>
-                <img width="300" height="180" loading="lazy" src={r.thumbnail} alt="" />
-                <strong className="ellipsis" title={r.name}>
-                  {r.name}
-                </strong>
-                <small>
-                  <span className="cache-size">
-                    {r.bytes == null ? '占用未知' : formatSize(r.bytes)}
-                  </span>
-                  {fmt(r.triangles)} 三角面
-                </small>
-                <small>
-                  {new Date(r.time).toLocaleDateString('zh-CN', {
-                    month: 'numeric',
-                    day: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </small>
-              </button>
+              <div className="model-card" key={r.id}>
+                <button className="open-model" onClick={() => open({ restore: r.id })}>
+                  <img width="300" height="180" loading="lazy" src={r.thumbnail} alt="" />
+                  <strong className="ellipsis" title={r.name}>
+                    {r.name}
+                  </strong>
+                  <small>
+                    <span className="cache-size">
+                      {r.bytes == null ? '占用未知' : formatSize(r.bytes)}
+                    </span>
+                    {fmt(r.triangles)} 三角面
+                  </small>
+                  <small>
+                    {new Date(r.time).toLocaleDateString('zh-CN', {
+                      month: 'numeric',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </small>
+                </button>
+                <button
+                  className="delete-cache"
+                  aria-label={'删除本地缓存 ' + r.name}
+                  title="删除本地缓存"
+                  aria-haspopup="dialog"
+                  onClick={() => setDeleting(r)}
+                >
+                  <Trash2 size={16} aria-hidden="true" />
+                </button>
+              </div>
             ))}
           </div>
         ) : (
@@ -254,8 +324,9 @@ function Launch({ open, guide, records, imageSize }) {
           <ShieldCheck size={16} />
           模型仅在本地浏览器中处理
         </span>
-        <small>Snip3D &nbsp; v1.1.0</small>
+        <small>Snip3D &nbsp; v1.1.1</small>
       </footer>
+      {deleting && <DeleteDialog card={deleting} remove={remove} close={() => setDeleting(null)} />}
     </div>
   )
 }
@@ -279,7 +350,7 @@ function Guide({ close }) {
       </h3>
       <p>
         拖入 STEP / STP
-        文件，或粘贴允许跨域下载的直链。点击示例可以直接体验。项目自动保存在本浏览器中，不按数量清理。启动台显示单个模型和缓存总量的估算值。
+        文件，或粘贴允许跨域下载的直链。点击示例可以直接体验。项目自动保存在本浏览器中，不按数量清理。点击「最近编辑」卡片上的垃圾桶可删除该模型的缓存和编辑历史，原始文件不受影响。
       </p>
       <h3>
         <Mouse />
@@ -312,8 +383,9 @@ function Guide({ close }) {
       </p>
       <h3>正交视角</h3>
       <p>
-        数字键或小键盘 1 前视、3 右视、7 俯视。加 Ctrl 或 Shift 切到后视、左视、仰视。5 切换正交与透视，9
-        翻转，2 / 4 / 6 / 8 旋转，+ / − 缩放。
+        数字键或小键盘 1 前视、3 右视、7 俯视。加 Ctrl 或 Shift 切到后视、左视、仰视。5
+        切换正交与透视，左下角坐标系同步切换，透视时轴端近大远小。9 翻转，2 / 4 / 6 / 8 旋转，+ / −
+        缩放。
       </p>
       <h3>
         <Box />
@@ -471,6 +543,11 @@ function App() {
   const [busy, setBusy] = useState(null),
     [error, setError] = useState(''),
     abort = useRef()
+  async function remove(id) {
+    const cleaned = await deleteCachedModel(id)
+    setRecords((items) => items.filter((item) => item.id !== id))
+    if (!cleaned) setError('已移除模型记录，但浏览器未能清理对应的缓存文件。')
+  }
   useEffect(() => {
     if (!project)
       recent()
@@ -527,7 +604,7 @@ function App() {
           home={() => setProject(null)}
         />
       ) : (
-        <Launch imageSize={imageSize} open={open} records={records} {...common} />
+        <Launch imageSize={imageSize} open={open} records={records} remove={remove} {...common} />
       )}
       {help && <Guide close={() => setHelp(false)} />}
       {busy && (

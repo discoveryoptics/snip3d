@@ -224,7 +224,7 @@ try {
   await saved()
   console.log('34 history entries, independent scrolling, fold, undo and redo OK')
   await page.reload()
-  await $('.cards button').first().click()
+  await $('.cards .open-model').first().click()
   await saved()
   assert.equal(await lighting.inputValue(), 'moonlight')
   await $('.history-panel:not([open])').waitFor()

@@ -66,7 +66,7 @@ try {
     }
     assert.equal(page.workers().length, 0)
     await page.reload()
-    assert.equal(await page.locator('.cards button').count(), 0)
+    assert.equal(await page.locator('.cards .open-model').count(), 0)
     console.log('cancel OK')
   }
   const start = Date.now()
@@ -129,7 +129,7 @@ try {
   if (process.env.FALLBACK) assert(stats.chunks)
   if (process.env.OUT) await page.screenshot({ path: process.env.OUT + '/editor.png' })
   await page.reload()
-  const card = page.locator('.cards button').first()
+  const card = page.locator('.cards .open-model').first()
   await card.waitFor()
   const restore = Date.now()
   await card.click()

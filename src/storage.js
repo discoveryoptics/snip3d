@@ -99,12 +99,13 @@ async function directory() {
 }
 
 async function removeFile(file) {
-  if (file)
-    try {
-      await (await directory()).removeEntry(file)
-    } catch {
-      /* already removed or unavailable */
-    }
+  if (!file) return true
+  try {
+    await (await directory()).removeEntry(file)
+    return true
+  } catch (error) {
+    return error.name === 'NotFoundError'
+  }
 }
 
 // Stage a new file before publishing its name. A failed transaction leaves the previous save intact.
@@ -218,9 +219,30 @@ async function persist(model, history, thumbnail, triangles, full) {
   await Promise.all(obsolete.map(removeFile))
 }
 
-export function save(model, history, thumbnail, triangles, full) {
-  const snapshot = { ...model, levels: { ...model.levels } }
-  const job = writes.then(() => persist(snapshot, history, thumbnail, triangles, full))
+function enqueueWrite(operation) {
+  const job = writes.then(operation)
   writes = job.catch(() => {})
   return job
+}
+
+export function save(model, history, thumbnail, triangles, full) {
+  const snapshot = { ...model, levels: { ...model.levels } }
+  return enqueueWrite(() => persist(snapshot, history, thumbnail, triangles, full))
+}
+
+export function deleteCachedModel(id) {
+  return enqueueWrite(async () => {
+    const db = await dbReady
+    const obsolete = []
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(keys, 'readwrite')
+      tx.oncomplete = resolve
+      tx.onabort = () => reject(tx.error || Error('缓存删除失败'))
+      discard(tx, id, obsolete)
+      tx.objectStore('histories').delete(id)
+      tx.objectStore('recents').delete(id)
+    })
+    // Don't remove the backing file if the database transaction rolled back.
+    return removeFile(obsolete[0])
+  })
 }

@@ -135,12 +135,12 @@ try {
     )
     await ready()
     await home()
-    await $('.cards button')
+    await $('.cards .open-model')
       .nth(i - 1)
       .waitFor()
   }
   await page.reload()
-  await $('.cards button').nth(6).waitFor()
+  await $('.cards .open-model').nth(6).waitFor()
   const cards = await page.evaluate(async () => {
     const get = (request) =>
       new Promise((resolve, reject) => {
@@ -161,7 +161,73 @@ try {
   const total = cards.reduce((sum, c) => sum + c.bytes, statSync('public/bearing.png').size)
   assert.equal(await $('.cache-total b').innerText(), formatSize(total))
   await shot('cards')
-  await $('.cards button').last().click()
+  const erase = $('.delete-cache').nth(1)
+  const target = cards[1]
+  const cacheState = (checkFiles = false) =>
+    page.evaluate(
+      async ({ id, checkFiles }) => {
+        const read = (request) =>
+          new Promise((resolve, reject) => {
+            request.onsuccess = () => resolve(request.result)
+            request.onerror = () => reject(request.error)
+          })
+        const db = await read(indexedDB.open('snip3d'))
+        const stores = ['recents', 'histories', 'models', 'chunks']
+        const tx = db.transaction(stores)
+        const [card, history, model, chunks] = await Promise.all([
+          read(tx.objectStore('recents').count(id)),
+          read(tx.objectStore('histories').count(id)),
+          read(tx.objectStore('models').get(id)),
+          read(tx.objectStore('chunks').count(IDBKeyRange.bound([id, 0], [id, Infinity]))),
+        ])
+        db.close()
+        const files = []
+        // A file:// page can expose getDirectory but deny access at runtime.
+        if (model?.file || checkFiles) {
+          const root = await navigator.storage.getDirectory()
+          const folder = await root.getDirectoryHandle('snip3d')
+          for await (const file of folder.keys()) files.push(file)
+        }
+        return { card, history, model: !!model, file: model?.file, chunks, files: files.sort() }
+      },
+      { id: target.id, checkFiles },
+    )
+  const before = await cacheState()
+  if (process.env.FALLBACK || !before.file) assert(before.chunks > 0)
+  else assert(before.files.includes(before.file))
+  await erase.click()
+  const dialog = $('.delete-dialog')
+  await dialog.waitFor()
+  assert((await dialog.innerText()).includes(target.name))
+  assert((await dialog.innerText()).includes(formatSize(target.bytes)))
+  assert.equal(await page.locator(':focus').innerText(), '取消')
+  await shot('delete')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+  await erase.click()
+  await click('取消')
+  await dialog.waitFor({ state: 'detached' })
+  assert.deepEqual(await cacheState(), before)
+  await erase.click()
+  await click('确认删除')
+  await dialog.waitFor({ state: 'detached' })
+  assert.equal(await $('.cards .open-model').count(), 6)
+  assert.equal(await $('.cache-total b').innerText(), formatSize(total - target.bytes))
+  const after = await cacheState(!!before.file)
+  assert.equal(after.card + after.history + after.chunks, 0)
+  assert(!after.model)
+  assert.deepEqual(
+    after.files,
+    before.files.filter((name) => name !== before.file),
+  )
+  await page.reload()
+  await $('.open-model').nth(5).waitFor()
+  assert.equal(await $('.open-model').count(), 6)
+  console.log(
+    before.file ? 'OPFS' : 'IndexedDB chunks',
+    'cancel, removal, remaining files, totals and reload OK',
+  )
+  await $('.cards .open-model').last().click()
   await ready()
   await $('.viewport.bg-custom').waitFor()
   assert.equal(await digest(), original)
@@ -170,8 +236,15 @@ try {
   await $('.viewport.bg-black').waitFor()
   await home()
   await page.waitForFunction(() => !document.querySelector('.cache-total').innerText.includes('背景'))
-  assert.equal(await $('.cards button').count(), 7)
+  assert.equal(await $('.cards .open-model').count(), 6)
   console.log('Saved background, 7 models, card + total sizes, oldest model restore OK')
+  for (let count = 6; count > 0; count--) {
+    await $('.delete-cache').first().click()
+    await click('确认删除')
+    await dialog.waitFor({ state: 'detached' })
+  }
+  await $('.empty').waitFor()
+  assert.equal(await $('.cache-total b').innerText(), formatSize(0))
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()

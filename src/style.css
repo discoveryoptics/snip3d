@@ -204,7 +204,7 @@ header {
 .drop,
 .sample,
 .empty,
-.cards button {
+.open-model {
   border-radius: 15px;
 }
 .drop {
@@ -397,7 +397,13 @@ header {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px;
 }
-.cards button {
+.model-card {
+  position: relative;
+  min-width: 0;
+}
+.open-model {
+  width: 100%;
+  height: 100%;
   display: block;
   text-align: left;
   padding: 11px 14px 15px;
@@ -415,8 +421,7 @@ header {
   display: block;
   margin-top: 6px;
 }
-.cards strong:focus-visible,
-.cards button:is(:hover, :focus-visible) strong {
+.open-model:is(:hover, :focus-visible) strong {
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -616,8 +621,62 @@ dialog::backdrop {
   color: var(--accent);
   font-weight: 550;
 }
-.cards button {
-  min-width: 0;
+.delete-cache {
+  position: absolute;
+  inset: 8px 8px auto auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  color: #aab3c0;
+  background: #12161ad9;
+}
+.delete-cache:is(:hover, :focus-visible):not(:disabled) {
+  color: #ff9d9d;
+  background: #47272d;
+}
+.delete-dialog h1 {
+  font-size: 20px;
+}
+.delete-model {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  margin: 18px 0;
+  background: #101317;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.delete-model img {
+  width: clamp(58px, 18vw, 80px);
+  flex: none;
+  object-fit: contain;
+}
+.delete-model small {
+  display: block;
+  margin-top: 6px;
+}
+.delete-dialog [role='alert'] {
+  color: #ff9d9d;
+}
+.delete-dialog form {
+  margin-top: 22px;
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.delete-dialog button {
+  padding: 10px 18px;
+  background: #30353d;
+}
+.delete-dialog button[type='button'] {
+  background: #ff9595;
+  color: #301115;
+  font-weight: 600;
+}
+.delete-dialog button[type='button']:hover:not(:disabled) {
+  background: #ffb0b0;
+  color: #301115;
 }
 .cards .cache-size {
   display: inline-block;
