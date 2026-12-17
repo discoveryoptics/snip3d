@@ -76,7 +76,10 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
     drag,
     frame,
     stats = ''
-  bindNavigation(controls, () => ({ inputMode: state?.inputMode, preview: !model.source }))
+  bindNavigation(controls, () => ({
+    inputMode: state?.inputMode,
+    preview: !model.source || state?.immersive,
+  }))
   function render() {
     if (state.mode !== '网格') lighting.update(state.lighting, camera, bounds, controls.target)
     guide?.fit(camera)
@@ -119,16 +122,17 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
       h = host.clientHeight
     if (!w || !h) return
     renderer.setSize(w, h)
+    const offset = state?.immersive ? 0 : 27
     const scale = (span / Math.min(w, h)) * 0.5
     Object.assign(camera, {
       left: -w * scale,
       right: w * scale,
-      top: (h - 54) * scale,
-      bottom: -(h + 54) * scale,
+      top: (h - 2 * offset) * scale,
+      bottom: -(h + 2 * offset) * scale,
     })
     if (camera.isPerspectiveCamera) {
       camera.aspect = w / h
-      camera.setViewOffset(w, h, 0, 27, w, h)
+      camera.setViewOffset(w, h, 0, offset, w, h)
     }
     camera.updateProjectionMatrix()
     draw()
@@ -221,24 +225,27 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
   function paint() {
     const { selected, mode, candidates, faces, trim, hidden, clip } = state
     renderer.clippingPlanes = sectionPlanes(bounds, clip)
-    if (state.clipHandle != null && !guide) {
+    const handle = state.immersive ? null : state.clipHandle
+    if (handle != null && !guide) {
       guide = createSectionGuide()
       scene.add(guide.plane)
     }
-    guide?.update(bounds, renderer.clippingPlanes, state.clipHandle)
+    guide?.update(bounds, renderer.clippingPlanes, handle)
     for (const [id, o] of objects) {
       const { node } = o.userData
-      const mark = candidates?.has(id)
+      const mark = !state.immersive && candidates?.has(id)
       o.visible = !hidden.has(id) || (trim === '去隐' && mark)
-      const highlight = mark
-        ? trim === '去零'
-          ? '#ffae36'
-          : '#ff525e'
-        : hover?.has(id)
-          ? '#74dffc'
-          : selected.has(id) && !faces.size
-            ? '#41edb6'
-            : null
+      const highlight = state.immersive
+        ? null
+        : mark
+          ? trim === '去零'
+            ? '#ffae36'
+            : '#ff525e'
+          : hover?.has(id)
+            ? '#74dffc'
+            : selected.has(id) && !faces.size
+              ? '#41edb6'
+              : null
       if (mode === '网格') {
         o.material = gridFill(highlight)
         batches?.paint(o, true)
@@ -251,7 +258,11 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
         mat.emissive.set(highlight || 0)
         if (highlight && !mark) mat.color.lerp(mat.emissive, hover?.has(id) ? 0.32 : 0.18)
         mat.emissiveIntensity = mark ? 0.36 : 0.055
-        mat.opacity = mark ? 0.46 : hover?.has(id) ? Math.min(0.78, opacity) : opacity
+        mat.opacity = mark
+          ? 0.46
+          : !state.immersive && hover?.has(id)
+            ? Math.min(0.78, opacity)
+            : opacity
         mat.transparent = mat.opacity < 1
         mat.depthWrite = !mat.transparent
         batches?.paint(o, mat.transparent || !!highlight || selected.has(id) || mode !== '材质')
@@ -286,7 +297,7 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
         dispose(o.userData.patch)
         o.userData.patch = null
       }
-      if (faces.size) {
+      if (!state.immersive && faces.size) {
         const indices = []
         o.geometry.userData.faces.forEach(({ first, last, id: f }, i) => {
           if (faces.has(faceKey(id, f ?? i)))
@@ -324,8 +335,9 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
     if (first || state.mode !== next.mode)
       canvas.setAttribute('aria-label', (model.name || '导入预览') + ' · ' + next.mode + '视图')
     state = next
-    canvas.style.cursor = !model.source ? 'grab' : state.tool === '框选' ? 'crosshair' : 'default'
-    controls.touches.ONE = state.tool === '框选' ? -1 : T.TOUCH.ROTATE
+    const boxSelect = !state.immersive && state.tool === '框选'
+    canvas.style.cursor = !model.source || state.immersive ? 'grab' : boxSelect ? 'crosshair' : 'default'
+    controls.touches.ONE = boxSelect ? -1 : T.TOUCH.ROTATE
     const ids = new Set()
     for (const node of parts(state.nodes)) {
       ids.add(node.id)
@@ -377,7 +389,7 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
   box.className = 'marquee'
   host.append(box)
   canvas.addEventListener('pointerdown', (e) => {
-    if (!model.source || e.altKey || e.button !== 0 || !e.isPrimary) {
+    if (!model.source || state.immersive || e.altKey || e.button !== 0 || !e.isPrimary) {
       drag = null
       return
     }

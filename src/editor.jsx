@@ -29,6 +29,9 @@ import {
   X,
   PanelLeft,
   PanelRight,
+  PanelLeftClose,
+  PanelRightClose,
+  Maximize,
   ArrowLeft,
   FolderPlus,
 } from 'lucide-react'
@@ -70,12 +73,9 @@ function Icon({ label, icon: Symbol, active, ...props }) {
   )
 }
 function HistoryPanel({ history, locked, jump }) {
-  const [visibility, setVisibility] = usePreference('history', ['open', 'closed'])
-  const expanded = visibility === 'open'
   const panel = useRef()
   useLayoutEffect(() => {
     const list = panel.current
-    if (!expanded) return
     const header = list.querySelector('summary')
     const current = list.querySelector('[aria-current="step"]')
     function reveal() {
@@ -88,19 +88,13 @@ function HistoryPanel({ history, locked, jump }) {
       else if (below > 0) list.scrollTop += Math.ceil(below)
     }
     reveal()
+    // Opening the native disclosure and resizing the viewport both resize the list.
     const observer = new ResizeObserver(reveal)
     observer.observe(list)
     return () => observer.disconnect()
-  }, [history.at, expanded])
+  }, [history.at])
   return (
-    <details
-      className="history-panel"
-      ref={panel}
-      open={expanded}
-      onToggle={(e) => {
-        if (e.currentTarget.open !== expanded) setVisibility(e.currentTarget.open ? 'open' : 'closed')
-      }}
-    >
+    <details className="history-panel" ref={panel}>
       <summary className="bar">
         <strong>
           <ChevronDown aria-hidden="true" />
@@ -191,7 +185,30 @@ export function Editor({
     [rename, setRename] = useState()
   const [stats, setStats] = useState({ triangles: 0, calls: 0 }),
     [status, setStatus] = useState('正在保存')
-  const [panel, setPanel] = useState(() => (innerWidth > 950 ? 'both' : 'none'))
+  const [panels, setPanels] = useState({ left: true, right: true })
+  const [drawer, setDrawer] = useState(null)
+  const media = useMemo(() => matchMedia('(max-width: 950px)'), [])
+  const [narrow, setNarrow] = useState(media.matches)
+  const [immersive, setImmersive] = useState(false)
+  const immersiveButton = useRef()
+  useLayoutEffect(() => {
+    const resize = () => {
+      setNarrow(media.matches)
+      setDrawer(null)
+    }
+    media.addEventListener('change', resize)
+    return () => media.removeEventListener('change', resize)
+  }, [media])
+  const leftOpen = narrow ? drawer === 'left' : panels.left
+  const rightOpen = narrow ? drawer === 'right' : panels.right
+  function togglePanel(side) {
+    if (narrow) setDrawer((current) => (current === side ? null : side))
+    else setPanels((current) => ({ ...current, [side]: !current[side] }))
+  }
+  function restoreInterface() {
+    setImmersive(false)
+    requestAnimationFrame(() => immersiveButton.current?.focus({ preventScroll: true }))
+  }
   const [format, setFormat] = useState('GLB'),
     [compress, setCompress] = useState(true),
     [hierarchy, setHierarchy] = useState(true)
@@ -321,6 +338,7 @@ export function Editor({
   }, [])
   useLayoutEffect(() => {
     view.current?.update({
+      immersive,
       selected,
       mode,
       faces,
@@ -336,6 +354,7 @@ export function Editor({
       opacity,
     })
   }, [
+    immersive,
     selection,
     mode,
     faces,
@@ -395,7 +414,7 @@ export function Editor({
   }
   function showMenu(e) {
     e.preventDefault()
-    if (locked || !contextMenu.current?.showPopover) return
+    if (immersive || locked || !contextMenu.current?.showPopover) return
     const menu = contextMenu.current
     menu.style.left = Math.max(0, Math.min(e.clientX, innerWidth - 190)) + 'px'
     menu.style.top = Math.max(0, Math.min(e.clientY, innerHeight - 240)) + 'px'
@@ -403,6 +422,11 @@ export function Editor({
   }
   useEffect(() => {
     function keys(e) {
+      if (immersive && e.key === 'Escape') {
+        e.preventDefault()
+        restoreInterface()
+        return
+      }
       if (
         e.isComposing ||
         e.defaultPrevented ||
@@ -416,7 +440,7 @@ export function Editor({
       const key =
         e.altKey && e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase()
       const mod = e.ctrlKey || e.metaKey
-      if (mod && key === 'z' && !locked) {
+      if (mod && key === 'z' && !locked && !immersive) {
         e.preventDefault()
         jump(history.at + (e.shiftKey ? 1 : -1))
         return
@@ -428,8 +452,13 @@ export function Editor({
         view.current?.navigate(...command)
         return
       }
-      if (mod) return
+      if (mod || immersive) return
       if (key === 'escape') {
+        if (e.repeat) return
+        if (drawer) {
+          setDrawer(null)
+          return
+        }
         cancel()
         select([])
         setTool('点选')
@@ -685,7 +714,6 @@ export function Editor({
     change('新建装配体', [...nodes, { id, name: '新装配体', parent }])
     setRename(id)
   }
-  const tabs = (side) => setPanel(panel === side ? 'none' : side)
   const tri = stats.triangles
   const previewPanel = locked && (
     <div className="floating preview-bar">
@@ -759,7 +787,7 @@ export function Editor({
     </div>
   )
   return (
-    <div className={'editor ' + panel}>
+    <div className={immersive ? 'editor immersive' : 'editor'}>
       <header>
         <div className="row">
           <Icon label="返回启动台" icon={ArrowLeft} onClick={home} />
@@ -789,11 +817,38 @@ export function Editor({
             disabled={locked || history.at === history.steps.length - 1}
             onClick={() => jump(history.at + 1)}
           />
+          <div className="panel-tools" role="group" aria-label="面板与显示">
+            <Icon
+              label="装配结构"
+              icon={leftOpen ? PanelLeftClose : PanelLeft}
+              active={leftOpen}
+              aria-controls="assembly-panel"
+              aria-expanded={leftOpen}
+              title={leftOpen ? '收起装配结构' : '展开装配结构'}
+              onClick={() => togglePanel('left')}
+            />
+            <Icon
+              label="属性与导出"
+              icon={rightOpen ? PanelRightClose : PanelRight}
+              active={rightOpen}
+              aria-controls="properties-panel"
+              aria-expanded={rightOpen}
+              title={rightOpen ? '收起属性与导出' : '展开属性与导出'}
+              onClick={() => togglePanel('right')}
+            />
+            <Icon
+              label="沉浸显示"
+              icon={Maximize}
+              ref={immersiveButton}
+              title="沉浸显示（Esc 或双击视口退出）"
+              onClick={() => setImmersive(true)}
+            />
+          </div>
           <Icon label="使用指南" icon={CircleHelp} onClick={guide} />
         </div>
       </header>
       <div className="workspace">
-        <aside className="left">
+        <aside className="left" id="assembly-panel" aria-label="装配结构" hidden={!leftOpen}>
           <div className="bar">
             <strong>
               <Layers />
@@ -835,7 +890,12 @@ export function Editor({
               : undefined
           }
         >
-          <div ref={host} className="canvas" onContextMenu={showMenu} />
+          <div
+            ref={host}
+            className="canvas"
+            onContextMenu={showMenu}
+            onDoubleClick={immersive ? restoreInterface : undefined}
+          />
           <div
             popover="auto"
             ref={contextMenu}
@@ -860,9 +920,6 @@ export function Editor({
           </div>
           <div className="toptools">
             <div className="row">
-              <button className="mobile" aria-label="装配结构" onClick={() => tabs('left')}>
-                <PanelLeft size={17} />
-              </button>
               <div className="switch">
                 {['线框', '网格', '材质'].map((m) => (
                   <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>
@@ -930,6 +987,8 @@ export function Editor({
                 </select>
               </label>
             </div>
+          </div>
+          <div className="view-info">
             <div className="budget">
               <span
                 style={{ color: tri > 1000000 ? '#ff7777' : tri > 250000 ? '#f7bc5d' : 'var(--accent)' }}
@@ -942,9 +1001,7 @@ export function Editor({
               <br />
               GLB ≈ {((tri * (compress ? 12 : 36)) / 1048576).toFixed(2)} MB
             </div>
-            <button className="mobile" aria-label="属性与导出" onClick={() => tabs('right')}>
-              <PanelRight size={17} />
-            </button>
+            <HistoryPanel history={history} locked={locked} jump={jump} />
           </div>
           {clip && (
             <div className="clipping floating">
@@ -999,7 +1056,7 @@ export function Editor({
               ))}
             </div>
           )}
-          <div className="compact-preview">{previewPanel}</div>
+          {!rightOpen && <div className="compact-preview">{previewPanel}</div>}
           <div className="dock">
             <div className="floating quick">
               <Icon
@@ -1043,7 +1100,7 @@ export function Editor({
             </div>
           </div>
         </div>
-        <aside className="right">
+        <aside className="right" id="properties-panel" aria-label="属性与导出" hidden={!rightOpen}>
           <div className="inspect" key={trim}>
             {previewPanel}
             <div className="bar">
@@ -1169,7 +1226,6 @@ export function Editor({
               </fieldset>
             )}
           </div>
-          <HistoryPanel history={history} locked={locked} jump={jump} />
           <div className="export">
             <div className="switch">
               {['GLB', 'STEP', 'STL'].map((f) => (

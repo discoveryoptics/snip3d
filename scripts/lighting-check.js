@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-gpu'] })
 const server = process.env.SNIP_URL ? null : await startServer(0)
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, hasTouch: true })
   page.setDefaultTimeout(15000)
   const $ = (s) => page.locator(s)
   const errors = []
@@ -31,6 +31,83 @@ try {
   assert.equal(await logo.evaluate((img) => img.naturalWidth), 36)
   await $('.preview').click()
   await saved()
+  const toggle = (name) => page.getByRole('button', { name, exact: true }).click()
+  const panels = async (left, right) => {
+    for (const [id, open] of [
+      ['assembly-panel', left],
+      ['properties-panel', right],
+    ]) {
+      await $('#' + id).waitFor({ state: open ? 'visible' : 'hidden' })
+      assert.equal(await $('[aria-controls="' + id + '"]').getAttribute('aria-expanded'), String(open))
+    }
+  }
+  const historyPanel = $('.history-panel')
+  assert.equal(await historyPanel.getAttribute('open'), null)
+  assert(
+    (await historyPanel.boundingBox()).y >=
+      (await $('.budget').boundingBox()).y + (await $('.budget').boundingBox()).height,
+  )
+  await panels(true, true)
+  await toggle('装配结构')
+  await panels(false, true)
+  await toggle('属性与导出')
+  await panels(false, false)
+  await $('summary').click()
+  await $('.history-panel[open]').waitFor()
+  await toggle('装配结构')
+  await panels(true, false)
+  await toggle('沉浸显示')
+  await $('.editor.immersive').waitFor()
+  const immersive = async () => {
+    for (const name of [
+      'header',
+      'footer',
+      'aside.left',
+      'aside.right',
+      '.toptools',
+      '.view-info',
+      '.dock',
+      '.view-axes',
+      '.clipping',
+      '.view-menu',
+    ])
+      assert(!(await $('.editor ' + name).isVisible()), name)
+    const c = $('.editor canvas')
+    assert.deepEqual(await c.boundingBox(), { x: 0, y: 0, ...page.viewportSize() })
+  }
+  await read()
+  await immersive()
+  await shot('immersive')
+  const beforeDrag = await read()
+  await page.mouse.move(700, 400)
+  await page.mouse.down()
+  await page.mouse.move(760, 450, { steps: 5 })
+  await page.mouse.up()
+  assert.notEqual(await read(), beforeDrag)
+  await page.mouse.click(700, 400, { button: 'right' })
+  await immersive()
+  await page.keyboard.press('Escape')
+  await panels(true, false)
+  await $('.history-panel[open]').waitFor()
+  await $('summary').click()
+  await toggle('属性与导出')
+  await page.keyboard.press('f')
+  await panels(true, true)
+  await toggle('剖切箱')
+  await $('[data-node=p0] .name').click()
+  await page.mouse.move(700, 400)
+  const clipped = await read()
+  await toggle('沉浸显示')
+  await read()
+  await immersive()
+  await page.keyboard.press('h')
+  await page.keyboard.press('Escape')
+  await $('.clipping').waitFor()
+  await $('#transparency').waitFor()
+  assert.equal(await read(), clipped)
+  await toggle('关闭剖切')
+  await page.keyboard.press('Escape')
+  console.log('Independent side panels, detached history and immersive navigation OK')
   const lighting = $('.lighting select')
   const mode = async (kind) => {
     await lighting.selectOption(kind)
@@ -113,16 +190,19 @@ try {
   console.log('Neutral mesh ignores lighting and opacity, then restores material appearance OK')
   assert.equal(await $('.history button').count(), 33)
   assert.deepEqual(await props(), initial)
-  const visible = () =>
-    page.evaluate(() => {
+  await $('.history-panel:not([open])').waitFor()
+  await $('summary').click()
+  await $('.history-panel[open]').waitFor()
+  const waitForCurrentStep = () =>
+    page.waitForFunction(() => {
       const active = document.querySelector('.history .on').getBoundingClientRect()
       return (
         active.y >= document.querySelector('summary').getBoundingClientRect().bottom - 1 &&
-        active.bottom <= document.querySelector('.export').getBoundingClientRect().top + 1
+        active.bottom <= document.querySelector('.history-panel').getBoundingClientRect().bottom + 1
       )
     })
+  await waitForCurrentStep()
   await shot('long')
-  assert(await visible(), 'Latest edit should be in view')
   await $('.history-panel').evaluate((p) => (p.scrollTop = 0))
   assert.deepEqual(await props(), initial)
   await $('summary').click()
@@ -134,8 +214,7 @@ try {
   await $('.history-panel:not([open])').waitFor()
   await $('summary').press('Enter')
   await $('.history-panel[open]').waitFor()
-  await page.waitForFunction(() => document.querySelector('.history-panel').scrollTop > 0)
-  assert(await visible(), 'Reopening should show current edit')
+  await waitForCurrentStep()
   await $('.history button').nth(2).click()
   assert.equal(await $('.history .on span').textContent(), '3')
   await page.keyboard.press('Control+z')
@@ -144,8 +223,6 @@ try {
   assert.equal(await $('.history .on span').textContent(), '3')
   await saved()
   console.log('34 history entries, independent scrolling, fold, undo and redo OK')
-  await $('summary').click()
-  await page.waitForFunction(() => localStorage.getItem('snip3d.history') === 'closed')
   await page.reload()
   await $('.cards button').first().click()
   await saved()
@@ -158,26 +235,35 @@ try {
     [390, 844],
   ]) {
     await page.setViewportSize({ width, height })
-    if (width === 390) await $('[aria-label="属性与导出"]').click()
+    if (width === 390) {
+      await panels(false, false)
+      await toggle('装配结构')
+      await panels(true, false)
+      await toggle('属性与导出')
+      await panels(false, true)
+      await toggle('沉浸显示')
+      await read()
+      await immersive()
+      await page.touchscreen.tap(150, 400)
+      await page.touchscreen.tap(150, 400)
+      await $('.editor:not(.immersive)').waitFor()
+      await panels(false, true)
+    }
     await $('.inspect fieldset').waitFor()
     const top = (await $('.inspect fieldset').boundingBox()).y
+    if (width === 390) await toggle('属性与导出')
     await $('summary').click()
     await $('.history-panel[open]').waitFor()
-    await page.waitForFunction(() => {
-      const row = document.querySelector('.history .on').getBoundingClientRect()
-      return (
-        row.y >= document.querySelector('summary').getBoundingClientRect().bottom - 1 &&
-        row.bottom <= document.querySelector('.export').getBoundingClientRect().top + 1
-      )
-    })
+    await waitForCurrentStep()
     await shot('history-' + width)
-    assert.equal((await $('.inspect fieldset').boundingBox()).y, top)
+    if (width !== 390) assert.equal((await $('.inspect fieldset').boundingBox()).y, top)
     assert(
       await $('.history-panel').evaluate((p) => p.clientHeight >= 90 && p.scrollHeight > p.clientHeight),
     )
-    assert(await $('.export').evaluate((p) => p.getBoundingClientRect().bottom <= innerHeight))
     await $('summary').click()
     await $('.history-panel:not([open])').waitFor()
+    if (width === 390) await toggle('属性与导出')
+    assert(await $('.export').evaluate((p) => p.getBoundingClientRect().bottom <= innerHeight))
   }
   console.log('Saved presets and history state, short and mobile panels OK')
   await page.setViewportSize({ width: 1440, height: 900 })
