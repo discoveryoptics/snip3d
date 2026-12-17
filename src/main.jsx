@@ -604,6 +604,9 @@ function App() {
         const [data, { Editor }] = await Promise.all([
           input.restore ? restore(input.restore) : load(input, progress, signal),
           import('./editor'),
+          // Fetch the preview entry before the first mesh arrives. A cold
+          // network request at that point can outlast the entire preview.
+          !input.restore && import('./scene'),
         ])
         if (!signal.aborted) setProject({ ...data, Editor })
       },
