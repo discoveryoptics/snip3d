@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { startServer } from '../scripts/server.js'
 
 test('The prebuilt editor, workers and sample resources are served by Node', async (t) => {
@@ -7,7 +8,14 @@ test('The prebuilt editor, workers and sample resources are served by Node', asy
   t.after(() => server.close())
   const page = await fetch(url)
   assert.equal(page.status, 200)
-  assert.match(await page.text(), /src="main\.js"/)
+  const html = await page.text()
+  for (const name of ['main.js', 'main.css']) {
+    const data = await (await fetch(url + name)).arrayBuffer()
+    const hash = createHash('sha256').update(new Uint8Array(data)).digest('hex').slice(0, 16)
+    const asset = name + '?v=' + hash
+    assert(html.includes('"' + asset + '"'))
+    assert.equal((await fetch(url + asset)).status, 200)
+  }
   for (const [file, type] of Object.entries({
     'main.js': 'text/javascript',
     'main.css': 'text/css',

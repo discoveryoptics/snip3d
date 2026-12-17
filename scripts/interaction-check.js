@@ -23,7 +23,7 @@ try {
   assert.equal(await $('.guide-version').innerText(), 'v' + pkg.version)
   await page.keyboard.press('Escape')
   await $('.preview').click()
-  await $('.import-preview canvas').waitFor()
+  await $('.import-preview canvas').waitFor({ timeout: 30000 })
   const start = await $('.import-stats').innerText()
   await shot('progress')
   await page.waitForFunction(

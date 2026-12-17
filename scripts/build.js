@@ -1,4 +1,5 @@
 import { build } from 'esbuild'
+import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, copyFileSync, unlinkSync } from 'node:fs'
 // Keep the compiled client in the repository. Only release builds copy the
 // samples and WASM and generate the self-contained HTML file.
@@ -10,8 +11,15 @@ function prepare(directory) {
 prepare('web')
 const read = (path) => readFileSync(path, 'utf8')
 const write = (path, data) => writeFileSync('web/' + path, data)
+// Static hosts may cache these stable entry names beyond the next release.
+function asset(name) {
+  const hash = createHash('sha256').update(readFileSync('web/' + name)).digest('hex')
+  return name + '?v=' + hash.slice(0, 16)
+}
 const config = {
   bundle: true,
+  // Keep chunk names stable when a release build links node_modules.
+  preserveSymlinks: true,
   loader: { '.svg': 'dataurl' },
   minify: true,
   target: 'es2022',
@@ -31,9 +39,9 @@ await build({
 write(
   'index.html',
   head +
-    '<link rel="stylesheet" href="main.css">' +
+    `<link rel="stylesheet" href="${asset('main.css')}">` +
     body +
-    '<script type="module" src="main.js"></script></body></html>',
+    `<script type="module" src="${asset('main.js')}"></script></body></html>`,
 )
 await build({ ...config, entryPoints: ['src/planner.js', 'src/lod.js'], outdir: 'web' })
 write('worker.js', read('vendor/occt-import-js.js') + '\n' + read('src/worker.js'))
