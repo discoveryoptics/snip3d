@@ -1,0 +1,198 @@
+const keys = ['recents', 'models', 'histories', 'chunks']
+const dbReady = new Promise((resolve, reject) => {
+  const request = indexedDB.open('snip3d', 2)
+  request.onupgradeneeded = () => {
+    const db = request.result
+    for (const key of keys) if (!db.objectStoreNames.contains(key)) db.createObjectStore(key)
+  }
+  request.onsuccess = () => {
+    const db = request.result
+    db.onversionchange = () => db.close()
+    resolve(db)
+  }
+  request.onerror = () => reject(request.error)
+})
+const result = (req) =>
+  new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+
+const chunkSize = 8 * 1024 ** 2
+let writes = Promise.resolve()
+export async function recent() {
+  await writes
+  const db = await dbReady
+  return (await result(db.transaction('recents').objectStore('recents').getAll())).sort(
+    (a, b) => b.time - a.time,
+  )
+}
+
+function pack(model) {
+  const pieces = [model.source]
+  let offset = 0
+  function segment(array) {
+    const start = offset
+    pieces.push(array)
+    offset += array.byteLength
+    return [start, array.length]
+  }
+  const describe = ({ p, n, t, ...meta }) => ({ ...meta, p: segment(p), n: segment(n), t: segment(t) })
+  const record = {
+    id: model.id,
+    name: model.name,
+    sourceSize: model.source.byteLength,
+    meshes: model.meshes.map(describe),
+    levels: {},
+  }
+  for (const [q, list] of Object.entries(model.levels)) record.levels[q] = list.map(describe)
+  return { record, blob: new Blob(pieces) }
+}
+
+async function unpack(record, blob) {
+  const { id, name, sourceSize, meshes, levels } = record
+  const [source, buffer] = await Promise.all([
+    blob.slice(0, sourceSize).arrayBuffer(),
+    blob.slice(sourceSize).arrayBuffer(),
+  ])
+  for (const list of [meshes, ...Object.values(levels)])
+    for (const m of list) {
+      m.p = new Float32Array(buffer, ...m.p)
+      m.n = new Float32Array(buffer, ...m.n)
+      m.t = new Uint32Array(buffer, ...m.t)
+    }
+  return { id, name, source, meshes, levels }
+}
+
+async function directory() {
+  const root = await navigator.storage.getDirectory()
+  return root.getDirectoryHandle('snip3d', { create: true })
+}
+
+async function removeFile(file) {
+  if (file)
+    try {
+      await (await directory()).removeEntry(file)
+    } catch {
+      /* already removed or unavailable */
+    }
+}
+
+// Stage a new file before publishing its name. A failed transaction leaves the previous save intact.
+async function stage(blob) {
+  if (!navigator.storage?.getDirectory) return
+  const file = crypto.getRandomValues(new Uint32Array(4)).join('-') + '.bin'
+  try {
+    const handle = await (await directory()).getFileHandle(file, { create: true })
+    const stream = await handle.createWritable()
+    try {
+      await stream.write(blob)
+      await stream.close()
+    } catch (e) {
+      await stream.abort().catch(() => {})
+      throw e
+    }
+    return file
+  } catch {
+    await removeFile(file)
+  }
+}
+
+function validate(model) {
+  if (!model.meshes.length || model.meshes.some((m) => !m.p.length || !m.t.length))
+    throw Error('模型包含空网格，请重新导入原始 STEP 文件。')
+}
+
+export async function restore(id) {
+  await writes
+  const db = await dbReady,
+    tx = db.transaction(['models', 'histories', 'chunks'])
+  const [record, history] = await Promise.all(
+    ['models', 'histories'].map((k) => result(tx.objectStore(k).get(id))),
+  )
+  if (!record || !history) throw Error('此记录已失效')
+  let model = record
+  if (record.file) {
+    const handle = await (await directory()).getFileHandle(record.file)
+    model = await unpack(record, await handle.getFile())
+  } else if (record.chunks) {
+    const store = tx.objectStore('chunks')
+    const blobs = await Promise.all(
+      Array.from({ length: record.chunks }, (_, i) => result(store.get([id, i]))),
+    )
+    if (blobs.some((b) => !b)) throw Error('本地缓存缺失，请重新导入 STEP 文件。')
+    model = await unpack(record, new Blob(blobs))
+  }
+  validate(model)
+  return { model, history, restored: true }
+}
+
+function discard(tx, id, obsolete) {
+  const models = tx.objectStore('models')
+  const read = models.get(id)
+  read.onsuccess = () => {
+    if (read.result?.file) obsolete.push(read.result.file)
+  }
+  models.delete(id)
+  tx.objectStore('chunks').delete(IDBKeyRange.bound([id, 0], [id, Infinity]))
+}
+
+async function persist(model, history, thumbnail, triangles, full) {
+  const db = await dbReady
+  validate(model)
+  const { id, name } = model,
+    obsolete = []
+  const packed = full ? pack(model) : null
+  const file = full ? await stage(packed.blob) : null
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(keys, 'readwrite')
+      tx.oncomplete = resolve
+      tx.onabort = () => reject(tx.error || Error('缓存写入失败'))
+      try {
+        const cards = tx.objectStore('recents')
+        if (full) {
+          discard(tx, id, obsolete)
+          const { record, blob } = packed
+          if (file) record.file = file
+          else {
+            record.chunks = Math.ceil(blob.size / chunkSize)
+            for (let i = 0; i < record.chunks; i++)
+              tx.objectStore('chunks').put(blob.slice(i * chunkSize, (i + 1) * chunkSize), [id, i])
+          }
+          tx.objectStore('models').put(record, id)
+        } else {
+          const exists = tx.objectStore('models').get(id)
+          exists.onsuccess = () => {
+            if (!exists.result || Object.keys(model.levels).some((q) => !exists.result.levels[q]))
+              tx.abort()
+          }
+        }
+        cards.put({ id, name, time: Date.now(), thumbnail, triangles }, id)
+        tx.objectStore('histories').put(history, id)
+        const read = cards.getAll()
+        read.onsuccess = () => {
+          for (const item of read.result.sort((a, b) => b.time - a.time).slice(5)) {
+            discard(tx, item.id, obsolete)
+            cards.delete(item.id)
+            tx.objectStore('histories').delete(item.id)
+          }
+        }
+      } catch (error) {
+        tx.abort()
+        reject(error)
+      }
+    })
+  } catch (e) {
+    await removeFile(file)
+    throw e
+  }
+  await Promise.all(obsolete.map(removeFile))
+}
+
+export function save(model, history, thumbnail, triangles, full) {
+  const snapshot = { ...model, levels: { ...model.levels } }
+  const job = writes.then(() => persist(snapshot, history, thumbnail, triangles, full))
+  writes = job.catch(() => {})
+  return job
+}

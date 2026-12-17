@@ -1,0 +1,26 @@
+{
+  "name": "snip3d",
+  "private": true,
+  "version": "0.0.2",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "npm run build:web && npm start",
+    "build": "node scripts/build.js",
+    "build:web": "node scripts/build.js --web-only",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "lucide-react": "1.31.0",
+    "meshoptimizer": "0.22.0",
+    "playwright-core": "^1.66.0",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "three": "0.180.0"
+  }
+}

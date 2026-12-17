@@ -1,0 +1,878 @@
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
+import { Vector3, Box3 } from 'three'
+import {
+  ChevronRight,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  Layers,
+  Box,
+  Trash2,
+  Search,
+  Undo2,
+  Redo2,
+  MousePointer2,
+  SquareDashed,
+  Scan,
+  Focus,
+  ScanLine,
+  Download,
+  History,
+  SlidersHorizontal,
+  CircleHelp,
+  Shell,
+  Boxes,
+  ScanFace,
+  Component,
+  Check,
+  X,
+  PanelLeft,
+  PanelRight,
+  ArrowLeft,
+  FolderPlus,
+} from 'lucide-react'
+import { Brand } from './main'
+import { createScene } from './scene'
+import { parts, fmt, faceKey, materials, treeIndex, commit } from './model'
+import { save } from './storage'
+import { parse } from './load'
+import './editor.css'
+
+function Field({ value, onSave, ...props }) {
+  const [text, set] = useState(value)
+  useEffect(() => set(value), [value])
+  return (
+    <input
+      {...props}
+      value={text}
+      onChange={(e) => set(e.target.value)}
+      onBlur={() => {
+        if (text.trim() && text !== value) onSave(text.trim())
+        else set(value)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+        if (e.key === 'Escape') set(value)
+      }}
+    />
+  )
+}
+function Icon({ label, icon: Symbol, active, ...props }) {
+  return (
+    <button className={active ? 'on' : ''} aria-label={label} title={label} {...props}>
+      <Symbol size={17} />
+    </button>
+  )
+}
+const actions = [
+  ['留壳', Shell],
+  ['去壳', Boxes],
+  ['去零', Component],
+  ['修面', ScanFace],
+  ['去隐', EyeOff],
+]
+const qualityNames = ['粗略', '标准', '精细', '极致']
+
+export function Editor({ model, history: initial, restored, home, run, alert, guide }) {
+  const [history, setHistory] = useState(initial),
+    [selection, select] = useState([]),
+    [faces, setFaces] = useState(new Set())
+  const [trim, setTrim] = useState(''),
+    [preview, setPreview] = useState(new Set()),
+    [threshold, setThreshold] = useState(6)
+  const [mode, setMode] = useState('材质'),
+    [tool, setTool] = useState('点选'),
+    [clip, setClip] = useState(null)
+  const [search, setSearch] = useState(''),
+    [collapsed, fold] = useState(new Set()),
+    [rename, setRename] = useState()
+  const [stats, setStats] = useState({ triangles: 0, calls: 0 }),
+    [status, setStatus] = useState('正在保存')
+  const [panel, setPanel] = useState(() => (innerWidth > 950 ? 'both' : 'none'))
+  const [format, setFormat] = useState('GLB'),
+    [compress, setCompress] = useState(true),
+    [hierarchy, setHierarchy] = useState(true)
+  const host = useRef(),
+    view = useRef(),
+    pick = useRef(),
+    dirty = useRef(!restored),
+    saveId = useRef(0),
+    tree = useRef()
+  const nodes = history.steps[history.at].nodes
+  const { byId, children, hidden, collect } = useMemo(() => treeIndex(nodes), [nodes])
+  const selected = collect(selection)
+  const chosen = parts(nodes).filter((n) => selected.has(n.id))
+  const primary = byId.get(selection[0])
+  const faceMode = trim === '修面'
+  const hiddenCount = parts(nodes).filter((n) => hidden.has(n.id)).length
+  const candidates = trim && !faceMode ? preview : new Set()
+  const locked = !!trim
+  const tiny = (limit) =>
+    new Set(
+      [...view.current.objects]
+        .filter(
+          ([id, o]) =>
+            !hidden.has(id) &&
+            Math.max(...o.geometry.boundingBox.getSize(new Vector3()).toArray()) < limit,
+        )
+        .map(([id]) => id),
+    )
+  const total = [...candidates].reduce(
+    (sum, id) => sum + (view.current?.objects.get(id)?.geometry.index.count || 0) / 3,
+    0,
+  )
+
+  function cancel() {
+    setTrim('')
+    setPreview(new Set())
+    setFaces(new Set())
+  }
+  function change(title, next) {
+    view.current.hover(null)
+    cancel()
+    setHistory((h) => commit(h, title, next))
+    select((ids) => ids.filter((id) => next.some((n) => n.id === id)))
+  }
+  function jump(at) {
+    if (at < 0 || at >= history.steps.length || locked) return
+    setHistory({ ...history, at })
+    select([])
+    cancel()
+  }
+  function edit(ids, attrs, title) {
+    change(
+      title,
+      nodes.map((n) => (ids.has(n.id) ? { ...n, ...attrs } : n)),
+    )
+  }
+  function remove(ids, title = '删除零件') {
+    if (!ids.size) return
+    const next = nodes.filter((n) => !ids.has(n.id))
+    if (!parts(next).length) return alert('至少保留一个零件。')
+    change(title, next)
+  }
+  function toggle(id) {
+    const ids = new Set([id])
+    const show = hidden.has(id)
+    if (show) for (let n = byId.get(id); n.parent; n = byId.get(n.parent)) ids.add(n.parent)
+    edit(ids, { hidden: !show }, show ? '显示零件' : '隐藏零件')
+  }
+  function choose(ids, add = false) {
+    if (locked && !faceMode) {
+      if (add) {
+        const next = new Set(preview)
+        for (const id of collect(ids)) next.delete(id)
+        setPreview(next)
+      }
+      return
+    }
+    const next = add ? new Set(selection) : new Set()
+    ids.forEach((id) => (next.has(id) ? next.delete(id) : next.add(id)))
+    select([...next])
+  }
+  pick.current = (hits, add) => {
+    const ids = [...hits.keys()]
+    if (faceMode) {
+      const next = add ? new Set(faces) : new Set()
+      for (const [id, indices] of hits)
+        for (const f of indices) {
+          const key = faceKey(id, f)
+          next.has(key) ? next.delete(key) : next.add(key)
+        }
+      setFaces(next)
+      select([...new Set([...next].map((k) => k.split(':')[0]))])
+    } else choose(ids, add)
+    if (ids.length) {
+      setSearch('')
+      const next = new Set(collapsed)
+      for (let n = byId.get(ids[0]); n?.parent; n = byId.get(n.parent)) next.delete(n.parent)
+      fold(next)
+      requestAnimationFrame(() =>
+        tree.current
+          ?.querySelector('[data-node="' + ids[0] + '"]')
+          ?.scrollIntoView({ block: 'nearest' }),
+      )
+    }
+  }
+
+  useLayoutEffect(() => {
+    try {
+      view.current = createScene(host.current, model, (...args) => pick.current(...args), setStats)
+    } catch {
+      alert('无法启动 WebGL 2，请使用支持硬件加速的浏览器。')
+      home()
+      return
+    }
+    return () => view.current.destroy()
+  }, [])
+  useLayoutEffect(() => {
+    view.current?.update({ selected, mode, faces, candidates, trim, hidden, clip, nodes, tool })
+  }, [selection, mode, faces, preview, trim, hidden, clip, nodes, tool])
+
+  async function persist() {
+    if (!view.current) return
+    const id = ++saveId.current
+    const full = dirty.current
+    dirty.current = false
+    setStatus('正在保存')
+    const count = [...view.current.objects.values()].reduce(
+      (v, o) => v + (o.visible ? o.geometry.index.count / 3 : 0),
+      0,
+    )
+    try {
+      await save(model, history, view.current.snapshot(), count, full)
+      if (id !== saveId.current) return
+      setStatus('已保存至本地')
+    } catch {
+      dirty.current = true
+      if (id !== saveId.current) return
+      setStatus('本地保存失败')
+      alert('浏览器存储不可用或空间不足，请及时导出。')
+    }
+  }
+  useEffect(() => {
+    persist()
+  }, [history])
+  useEffect(() => {
+    function keys(e) {
+      if (document.querySelector('dialog,.shade') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))
+        return
+      if (e.key === 'Escape') {
+        cancel()
+        select([])
+        setTool('点选')
+        setClip(null)
+      }
+      if (e.key === 'f' || e.key === 'F') view.current.fit()
+      if (locked) return
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        jump(history.at + (e.shiftKey ? 1 : -1))
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') remove(selected)
+    }
+    window.addEventListener('keydown', keys)
+    return () => window.removeEventListener('keydown', keys)
+  })
+
+  function start(action) {
+    view.current.hover(null)
+    if (action === trim) {
+      cancel()
+      return
+    }
+    select([])
+    setFaces(new Set())
+    let ids = new Set()
+    if (action === '去隐')
+      ids = new Set(
+        parts(nodes)
+          .filter((n) => hidden.has(n.id))
+          .map((n) => n.id),
+      )
+    if (action === '去零') ids = tiny(threshold)
+    if (action === '留壳' || action === '去壳') {
+      const exterior = view.current.exterior()
+      ids = new Set(
+        parts(nodes)
+          .filter((n) => !hidden.has(n.id) && exterior.has(n.id) === (action === '去壳'))
+          .map((n) => n.id),
+      )
+    }
+    setPreview(ids)
+    setTrim(action)
+  }
+  function confirmTrim() {
+    const ids = new Set(candidates)
+    if (trim === '去隐') {
+      for (const n of nodes) {
+        if (n.parent && n.mesh == null && hidden.has(n.id)) {
+          const descendants = collect([n.id])
+          if (parts(nodes).every((p) => !descendants.has(p.id) || ids.has(p.id))) ids.add(n.id)
+        }
+      }
+      const next = nodes.filter((n) => !ids.has(n.id))
+      if (!parts(next).length) return alert('至少保留一个零件。')
+      return change(
+        '去隐 · ' + candidates.size + ' 个零件',
+        next.map((n) => (hidden.has(n.id) ? { ...n, hidden: false } : n)),
+      )
+    }
+    remove(ids, trim + ' · ' + candidates.size + ' 个零件')
+  }
+  function autoFaces(kind) {
+    const keep = kind === '内腔面' ? view.current.exterior(true) : null
+    const matched = new Set(),
+      v = new Vector3()
+    for (const [id, o] of view.current.objects) {
+      if (!o.visible) continue
+      const g = o.geometry
+      g.userData.faces.forEach(({ first, last, id: f }, i) => {
+        const key = faceKey(id, f ?? i)
+        if (keep) {
+          if (!keep.has(key)) matched.add(key)
+          return
+        }
+        const box = new Box3()
+        for (let j = 3 * first; j < 3 * (last + 1); j++)
+          box.expandByPoint(v.fromBufferAttribute(g.attributes.position, g.index.array[j]))
+        const [a, b, c] = box
+          .getSize(v)
+          .toArray()
+          .sort((a, b) => a - b)
+        if (
+          kind === '小孔'
+            ? last - first > 6 && b <= threshold && a > 0.1 * b
+            : b < threshold && c > 2 * b
+        )
+          matched.add(key)
+      })
+    }
+    setFaces(matched)
+    select([...new Set([...matched].map((k) => k.split(':')[0]))])
+    if (!matched.size) alert('未检测到候选面。可调整阈值或直接点选。')
+  }
+  function polish(q) {
+    run('正在更新曲面', async (progress, signal) => {
+      if (q !== -1 && q !== 1 && !model.levels[q]) {
+        const data = await parse(model.source, q, progress, signal)
+        if (
+          data.meshes.length !== model.meshes.length ||
+          data.meshes.some((m, i) => m.faces.length !== model.meshes[i].faces.length)
+        )
+          throw Error('重新网格化后面索引发生变化，已保留原模型。')
+        model.levels[q] = data.meshes
+        dirty.current = true
+      }
+      if (signal.aborted) return
+      const next = nodes.map((n) => {
+        if (n.mesh == null) return n
+        const edits = { ...n.edits }
+        let changed = false
+        model.meshes[n.mesh].faces.forEach((_, i) => {
+          if (faces.has(faceKey(n.id, i))) {
+            edits[i] = q
+            changed = true
+          }
+        })
+        if (!changed) return n
+        if (model.meshes[n.mesh].faces.every((_, i) => edits[i] === -1))
+          throw Error('不能删除整个零件的所有面，请切换到零件级删除。')
+        return { ...n, edits }
+      })
+      if (q >= 0) setMode('网格')
+      change(q < 0 ? '删除 ' + faces.size + ' 个面' : '修面 · ' + qualityNames[q], next)
+    })
+  }
+  function download() {
+    run('正在导出 ' + format, async (progress, signal) => {
+      const { exportModel } = await import('./export')
+      progress(40)
+      const blob = await exportModel(format, model, nodes, view.current.objects, compress, hierarchy, {
+        signal,
+        progress,
+      })
+      if (signal.aborted) return
+      const a = document.createElement('a')
+      a.download = model.name.replace(/\.ste?p$/i, '') + '-剪模.' + format.toLowerCase()
+      a.href = URL.createObjectURL(blob)
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+      persist()
+    })
+  }
+  const matches = new Set()
+  if (search)
+    for (const node of nodes)
+      if (node.name.toLowerCase().includes(search.toLowerCase())) {
+        for (let n = node; n; n = byId.get(n.parent)) matches.add(n.id)
+      }
+  function branch(n, depth = 0) {
+    const id = n.id,
+      group = n.mesh == null,
+      open = search || !collapsed.has(id)
+    if (search && !matches.has(id)) return null
+    return (
+      <React.Fragment key={id}>
+        <div
+          data-node={id}
+          className={
+            'node ' +
+            (candidates.has(id) ? 'marked' : selected.has(id) ? 'active' : '') +
+            (hidden.has(id) ? ' hidden' : '')
+          }
+          style={{ paddingLeft: depth * 13 + 4 }}
+          draggable={!locked && !!n.parent && rename !== id}
+          onDragStart={(e) => e.dataTransfer.setData('text/plain', id)}
+          onDragOver={(e) => {
+            if (!locked && group) e.preventDefault()
+          }}
+          onDrop={(e) => {
+            e.preventDefault()
+            const src = e.dataTransfer.getData('text/plain')
+            if (!locked && group && byId.get(src)?.parent && !collect([src]).has(id))
+              edit(new Set([src]), { parent: id }, '移动层级')
+          }}
+          onMouseEnter={() => view.current.hover(collect([id]))}
+          onMouseLeave={() => view.current.hover(null)}
+        >
+          {group ? (
+            <Icon
+              label={open ? '折叠' : '展开'}
+              icon={open ? ChevronDown : ChevronRight}
+              onClick={() => {
+                const next = new Set(collapsed)
+                open ? next.add(id) : next.delete(id)
+                fold(next)
+              }}
+            />
+          ) : (
+            <span className="indent" />
+          )}
+          {group ? <Layers size={15} /> : <Box size={15} color={n.color} />}
+          {rename === id ? (
+            <input
+              autoFocus
+              defaultValue={n.name}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+                if (e.key === 'Escape') {
+                  e.currentTarget.value = n.name
+                  setRename(null)
+                }
+              }}
+              onBlur={(e) => {
+                const name = e.target.value.trim()
+                if (name && name !== n.name) edit(new Set([id]), { name }, '重命名')
+                setRename(null)
+              }}
+            />
+          ) : (
+            <button
+              className="name ellipsis"
+              title={n.name}
+              onClick={(e) => choose([id], e.shiftKey || e.metaKey || e.ctrlKey)}
+              onDoubleClick={() => {
+                if (!locked) setRename(id)
+              }}
+            >
+              {n.name}
+            </button>
+          )}
+          <Icon
+            label={hidden.has(id) ? '显示' : '隐藏'}
+            icon={hidden.has(id) ? EyeOff : Eye}
+            disabled={locked}
+            onClick={() => toggle(id)}
+          />
+          {n.parent && (
+            <Icon label="删除" icon={Trash2} disabled={locked} onClick={() => remove(collect([id]))} />
+          )}
+        </div>
+        {open && (children.get(id) || []).map((c) => branch(c, depth + 1))}
+      </React.Fragment>
+    )
+  }
+  function addGroup() {
+    const parent = primary?.mesh == null && primary ? primary.id : nodes[0].id
+    const id = 'g' + Date.now()
+    change('新建装配体', [...nodes, { id, name: '新装配体', parent }])
+    setRename(id)
+  }
+  const tabs = (side) => setPanel(panel === side ? 'none' : side)
+  const tri = stats.triangles
+  const previewPanel = locked && (
+    <div className="floating preview-bar">
+      {faceMode ? (
+        <>
+          <strong>已选 {faces.size} 个面</strong>
+          <div className="row">
+            {['小孔', '小倒角', '内腔面'].map((x) => (
+              <button key={x} title="自动筛选候选面，请检查后再删除" onClick={() => autoFaces(x)}>
+                {x}
+              </button>
+            ))}
+          </div>
+          <div className="row">
+            <select
+              disabled={!faces.size}
+              value=""
+              aria-label="网格精度"
+              onChange={(e) => polish(+e.target.value)}
+            >
+              <option disabled value="">
+                网格精度
+              </option>
+              {qualityNames.map((q, i) => (
+                <option value={i} key={q}>
+                  {q}
+                </option>
+              ))}
+            </select>
+            <button disabled={!faces.size} className="danger" onClick={() => polish(-1)}>
+              删除选中面
+            </button>
+          </div>
+          <small>自动识别仅供参考，删除后不会补洞</small>
+        </>
+      ) : (
+        <>
+          <strong>
+            {trim} · 预计剔除 {candidates.size} 个零件
+            {trim !== '去隐' && '，减面 ' + Math.round((100 * total) / (tri || 1)) + '%'}
+          </strong>
+          <small>{!candidates.size ? '没有匹配的零件' : 'Shift + 点击可排除误选零件'}</small>
+        </>
+      )}
+      {(trim === '去零' || faceMode) && (
+        <label className="row">
+          {faceMode ? '特征尺寸' : '最长边'} &lt; {threshold} mm
+          <input
+            type="range"
+            min=".5"
+            max="100"
+            step=".5"
+            value={threshold}
+            onChange={(e) => {
+              const t = +e.target.value
+              setThreshold(t)
+              if (!faceMode) setPreview(tiny(t))
+            }}
+          />
+        </label>
+      )}
+      <div className="row">
+        <button onClick={cancel}>{faceMode ? '退出修面' : '取消'}</button>
+        {!faceMode && (
+          <button className="primary" disabled={!candidates.size} onClick={confirmTrim}>
+            <Check size={15} />
+            确认清理
+          </button>
+        )}
+      </div>
+    </div>
+  )
+  return (
+    <div className={'editor ' + panel}>
+      <header>
+        <div className="row">
+          <Icon label="返回启动台" icon={ArrowLeft} onClick={home} />
+          <Brand onClick={home} />
+          <span className="file ellipsis" title={model.name}>
+            {model.name}
+          </span>
+        </div>
+        <div className="row">
+          <div className="switch">
+            <button className={!faceMode ? 'on' : ''} onClick={cancel}>
+              零件级
+            </button>
+            <button className={faceMode ? 'on' : ''} onClick={() => start('修面')}>
+              面级
+            </button>
+          </div>
+          <Icon
+            label="撤销"
+            icon={Undo2}
+            disabled={locked || !history.at}
+            onClick={() => jump(history.at - 1)}
+          />
+          <Icon
+            label="重做"
+            icon={Redo2}
+            disabled={locked || history.at === history.steps.length - 1}
+            onClick={() => jump(history.at + 1)}
+          />
+          <Icon label="使用指南" icon={CircleHelp} onClick={guide} />
+        </div>
+      </header>
+      <div className="workspace">
+        <aside className="left">
+          <div className="bar">
+            <strong>
+              <Layers />
+              装配结构
+            </strong>
+            <Icon label="新建装配体" icon={FolderPlus} disabled={locked} onClick={addGroup} />
+          </div>
+          <div className="row search">
+            <Search size={15} />
+            <input placeholder="搜索零件" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <button
+              title={'清理 ' + hiddenCount + ' 个隐藏项'}
+              disabled={!hiddenCount}
+              onClick={() => start('去隐')}
+            >
+              去隐 {hiddenCount}
+            </button>
+          </div>
+          <div className="tree" ref={tree}>
+            {branch(nodes[0])}
+          </div>
+          <div className="bar">
+            <small>
+              {parts(nodes).length} 个零件 · {hiddenCount} 个隐藏
+            </small>
+            <button
+              disabled={!hiddenCount || locked}
+              onClick={() => edit(hidden, { hidden: false }, '全部显示')}
+            >
+              全部显示
+            </button>
+          </div>
+        </aside>
+        <div className="viewport">
+          <div ref={host} className="canvas" />
+          <div className="toptools">
+            <div className="row">
+              <button className="mobile" aria-label="装配结构" onClick={() => tabs('left')}>
+                <PanelLeft size={17} />
+              </button>
+              <div className="switch">
+                {['线框', '网格', '材质'].map((m) => (
+                  <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>
+                    {m}
+                  </button>
+                ))}
+              </div>
+              <Icon label="适应视口 (F)" icon={Scan} onClick={() => view.current.fit()} />
+            </div>
+            <div className="budget">
+              <span
+                style={{ color: tri > 1000000 ? '#ff7777' : tri > 250000 ? '#f7bc5d' : 'var(--accent)' }}
+              >
+                ● {fmt(tri)}
+              </span>{' '}
+              三角面
+              <br />
+              {stats.calls} Draw Calls
+              <br />
+              GLB ≈ {((tri * (compress ? 12 : 36)) / 1048576).toFixed(2)} MB
+            </div>
+            <button className="mobile" aria-label="属性与导出" onClick={() => tabs('right')}>
+              <PanelRight size={17} />
+            </button>
+          </div>
+          {clip && (
+            <div className="clipping floating">
+              <div className="bar">
+                剖切箱
+                <Icon label="关闭剖切" icon={X} onClick={() => setClip(null)} />
+              </div>
+              {['X', 'Y', 'Z'].map((a, i) => (
+                <div className="row" key={a}>
+                  {a}
+                  {[i, i + 3].map((j) => (
+                    <input
+                      key={j}
+                      aria-label={a + (j < 3 ? '下限' : '上限')}
+                      type="range"
+                      value={clip[j]}
+                      onChange={(e) => {
+                        const value = +e.target.value,
+                          next = clip.slice()
+                        next[j] = j < 3 ? Math.min(value, next[i + 3]) : Math.max(value, next[i])
+                        setClip(next)
+                      }}
+                    />
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="compact-preview">{previewPanel}</div>
+          <div className="dock">
+            <div className="floating quick">
+              <Icon
+                label="点选"
+                icon={MousePointer2}
+                active={tool === '点选'}
+                onClick={() => setTool('点选')}
+              />
+              <Icon
+                label="框选"
+                icon={SquareDashed}
+                active={tool === '框选'}
+                onClick={() => setTool('框选')}
+              />
+              <Icon
+                label="剖切箱"
+                icon={ScanLine}
+                active={clip}
+                onClick={() => setClip(clip ? null : [0, 0, 0, 100, 100, 50])}
+              />
+              <Icon
+                label="隐藏选中"
+                icon={EyeOff}
+                disabled={!selection.length || locked}
+                onClick={() => edit(new Set(selection), { hidden: true }, '隐藏选中')}
+              />
+              <Icon
+                label="孤立显示"
+                icon={Focus}
+                disabled={!chosen.length || locked}
+                onClick={() =>
+                  change(
+                    '孤立显示',
+                    nodes.map((n) => ({ ...n, hidden: n.mesh != null && !selected.has(n.id) })),
+                  )
+                }
+              />
+            </div>
+            <div className="floating trims">
+              {actions.map(([a, I]) => (
+                <button key={a} className={trim === a ? 'on' : ''} onClick={() => start(a)}>
+                  <I size={17} />
+                  {a}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <aside className="right">
+          <div className="inspect" key={trim}>
+            {previewPanel}
+            <div className="bar">
+              <strong>
+                <SlidersHorizontal />
+                属性
+              </strong>
+              <small>{chosen.length ? chosen.length + ' 个零件' : ''}</small>
+            </div>
+            {!primary ? (
+              <p className="hint">在视口或装配树中选择零件，查看并修改属性。</p>
+            ) : (
+              <fieldset disabled={locked}>
+                {selection.length === 1 ? (
+                  <label>
+                    名称
+                    <Field
+                      value={primary.name}
+                      onSave={(name) => edit(new Set(selection), { name }, '重命名')}
+                    />
+                  </label>
+                ) : (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      try {
+                        const rx = new RegExp(e.target.pattern.value, 'g'),
+                          to = e.target.replacement.value
+                        change(
+                          '批量重命名',
+                          nodes.map((n) =>
+                            selection.includes(n.id)
+                              ? { ...n, name: n.name.replace(rx, to).trim() || n.name }
+                              : n,
+                          ),
+                        )
+                      } catch {
+                        alert('正则表达式无效')
+                      }
+                    }}
+                  >
+                    <input name="pattern" placeholder="正则表达式" required />
+                    <input name="replacement" placeholder="替换为" />
+                    <button>批量重命名</button>
+                  </form>
+                )}
+                {chosen.length > 0 && (
+                  <>
+                    <label>
+                      颜色
+                      <div className="row">
+                        <input
+                          type="color"
+                          value={chosen[0].color}
+                          onChange={(e) => edit(selected, { color: e.target.value }, '修改颜色')}
+                        />
+                        <Field
+                          value={chosen[0].color}
+                          onSave={(color) =>
+                            /^#[a-f0-9]{6}$/i.test(color)
+                              ? edit(selected, { color }, '修改颜色')
+                              : alert('请输入 #RRGGBB 颜色值')
+                          }
+                        />
+                      </div>
+                    </label>
+                    <label>
+                      材质
+                      <select
+                        value={chosen[0].material}
+                        onChange={(e) => edit(selected, { material: e.target.value }, '修改材质')}
+                      >
+                        {Object.keys(materials).map((m) => (
+                          <option key={m}>{m}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <button className="danger" onClick={() => remove(selected)}>
+                      <Trash2 size={15} />
+                      删除选中
+                    </button>
+                  </>
+                )}
+              </fieldset>
+            )}
+            <div className="bar">
+              <strong>
+                <History />
+                操作历史
+              </strong>
+            </div>
+            <div className="history">
+              {history.steps.map((s, i) => (
+                <button
+                  key={i}
+                  disabled={locked}
+                  className={i === history.at ? 'on' : ''}
+                  onClick={() => jump(i)}
+                >
+                  <span>{i + 1}</span>
+                  {s.title}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="export">
+            <div className="switch">
+              {['GLB', 'STEP', 'STL'].map((f) => (
+                <button className={format === f ? 'on' : ''} key={f} onClick={() => setFormat(f)}>
+                  {f}
+                </button>
+              ))}
+            </div>
+            {format === 'GLB' ? (
+              <div className="row">
+                <label>
+                  <input type="checkbox" checked={compress} onChange={() => setCompress(!compress)} />
+                  Meshopt
+                </label>
+                <label>
+                  <input type="checkbox" checked={hierarchy} onChange={() => setHierarchy(!hierarchy)} />
+                  保留层级
+                </label>
+              </div>
+            ) : (
+              <small>
+                {format === 'STEP'
+                  ? '优先保留原曲面。修面或复杂装配可能导出三角曲面。'
+                  : '二进制三角网格 · 单位 mm'}
+              </small>
+            )}
+            <button className="primary" disabled={locked} onClick={download}>
+              <Download size={17} />
+              导出 {format}
+            </button>
+          </div>
+        </aside>
+      </div>
+      <footer>
+        <span>{status}</span>
+        <span>左键旋转 · 右键平移 · 滚轮缩放</span>
+        <span>单位 mm</span>
+      </footer>
+    </div>
+  )
+}
