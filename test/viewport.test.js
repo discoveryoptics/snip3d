@@ -4,7 +4,8 @@ import { OrthographicCamera, Vector3 } from 'three'
 import { FreeOrbitControls } from '../src/free-orbit.js'
 import { align, navigationKey, wheelAction, dragAction, viewKey } from '../src/navigation.js'
 import { previewSteps } from '../src/preview.js'
-import { opacityOf } from '../src/model.js'
+import { surfaceOf } from '../src/model.js'
+import { batchKey } from '../src/batches.js'
 
 test('Blender standard views keep world Z upright and Y vertical at the poles', () => {
   const camera = new OrthographicCamera()
@@ -104,9 +105,17 @@ test('Single-solid presentation adds whole triangles without duplicating buffers
   )
 })
 
-test('Custom opacity can reach zero and overrides the material default', () => {
+test('Surface overrides accept zero and keep distinct finishes in separate render batches', () => {
   const part = { material: '半透明玻璃' }
-  assert.equal(opacityOf(part), 0.36)
-  assert.equal(opacityOf({ ...part, opacity: 0 }), 0)
-  assert.equal(opacityOf({ ...part, opacity: 1 }), 1)
+  assert.equal(surfaceOf(part).opacity, 0.36)
+  assert.equal(surfaceOf({ ...part, opacity: 0 }).opacity, 0)
+  assert.equal(surfaceOf({ ...part, opacity: 1 }).opacity, 1)
+  assert.equal(batchKey(part), null)
+  const metal = { material: '拉丝金属' }
+  const matte = { ...metal, metalness: 0, roughness: 1 }
+  assert.equal(surfaceOf(matte).metalness, 0)
+  assert.equal(surfaceOf(matte).roughness, 1)
+  assert.equal(surfaceOf({ ...metal, roughness: 0 }).roughness, 0)
+  assert.notEqual(batchKey(metal), batchKey(matte))
+  assert.equal(batchKey(metal), batchKey({ ...metal, metalness: 0.76, color: '#ff0000' }))
 })

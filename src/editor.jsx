@@ -41,7 +41,17 @@ import { Brand } from './main'
 import { views, viewKey, navigationKey } from './navigation'
 import { axisColors } from './section'
 import { createScene } from './scene'
-import { parts, fmt, faceKey, opacityOf, materials, treeIndex, commit } from './model'
+import {
+  parts,
+  fmt,
+  faceKey,
+  materialValue,
+  materials,
+  treeIndex,
+  commit,
+  qualityNames,
+  importQuality,
+} from './model'
 import { save } from './storage'
 import { parse } from './load'
 import './editor.css'
@@ -130,7 +140,11 @@ const actions = [
   ['修面', ScanFace],
   ['去隐', EyeOff],
 ]
-const qualityNames = ['粗略', '标准', '精细', '极致']
+const surfaceFields = [
+  ['opacity', '透明度', 'transparency'],
+  ['metalness', '金属度', 'metalness'],
+  ['roughness', '粗糙度', 'roughness'],
+]
 
 export function Editor({
   model,
@@ -158,8 +172,8 @@ export function Editor({
     [threshold, setThreshold] = useState(6)
   const [standard, setStandard] = useState(6),
     [perspective, setPerspective] = useState(false)
-  const [opacity, setOpacity] = useState(null)
-  const sliding = useRef(false),
+  const [surfacePreview, setSurfacePreview] = useState(null)
+  const sliding = useRef(null),
     contextMenu = useRef(),
     rightClick = useRef()
   const [mode, setMode] = useState('材质'),
@@ -228,8 +242,6 @@ export function Editor({
   const { byId, children, hidden, collect } = useMemo(() => treeIndex(nodes), [nodes])
   const selected = collect(selection)
   const chosen = parts(nodes).filter((n) => selected.has(n.id))
-  const percent = chosen.length ? Math.round(100 * (1 - (opacity ?? opacityOf(chosen[0])))) : 0
-  const mixed = opacity == null && chosen.some((n) => opacityOf(n) !== opacityOf(chosen[0]))
   const primary = byId.get(selection[0])
   const faceMode = trim === '修面'
   const hiddenCount = parts(nodes).filter((n) => hidden.has(n.id)).length
@@ -358,7 +370,7 @@ export function Editor({
       inputMode,
       profile,
       lighting,
-      opacity,
+      surfacePreview,
     })
   }, [
     immersive,
@@ -375,7 +387,7 @@ export function Editor({
     inputMode,
     profile,
     lighting,
-    opacity,
+    surfacePreview,
   ])
 
   async function persist() {
@@ -416,11 +428,58 @@ export function Editor({
         )
     }
   }
-  function applyOpacity(percent) {
-    const value = (100 - percent) / 100
-    setOpacity(null)
-    if (chosen.some((n) => opacityOf(n) !== value))
-      edit(new Set(chosen.map((n) => n.id)), { opacity: value }, '修改透明度')
+  function surfaceSlider([key, label, id]) {
+    const first = materialValue(chosen[0], key)
+    const value = surfacePreview?.[key] ?? first
+    const mixed = surfacePreview?.[key] == null && chosen.some((n) => materialValue(n, key) !== first)
+    const percent = Math.round((key === 'opacity' ? 1 - value : value) * 1000) / 10
+    const text = mixed ? '多种值' : percent + '%'
+    function commitValue(next) {
+      setSurfacePreview(null)
+      if (chosen.some((n) => materialValue(n, key) !== next))
+        edit(new Set(chosen.map((n) => n.id)), { [key]: next }, '修改' + label)
+    }
+    function cancelDrag() {
+      sliding.current = null
+      setSurfacePreview(null)
+    }
+    return (
+      <div className="surface-field" key={key}>
+        <div className="row">
+          <label htmlFor={id}>{label}</label>
+          <span>{text}</span>
+        </div>
+        <input
+          id={id}
+          type="range"
+          min="0"
+          max="100"
+          step={key === 'roughness' ? 0.5 : 1}
+          value={percent}
+          aria-valuetext={text}
+          onPointerDown={(e) => {
+            if (e.button !== 0 || !e.isPrimary) return
+            sliding.current = { key }
+            e.currentTarget.setPointerCapture(e.pointerId)
+          }}
+          onChange={(e) => {
+            const amount = e.currentTarget.valueAsNumber
+            const next = (key === 'opacity' ? 100 - amount : amount) / 100
+            if (sliding.current?.key === key) {
+              sliding.current.value = next
+              setSurfacePreview({ [key]: next })
+            } else commitValue(next)
+          }}
+          onPointerUp={() => {
+            const drag = sliding.current
+            if (drag?.key === key && drag.value != null) commitValue(drag.value)
+            sliding.current = null
+          }}
+          onPointerCancel={cancelDrag}
+          onLostPointerCapture={cancelDrag}
+        />
+      </div>
+    )
   }
   function showMenu(e) {
     e.preventDefault()
@@ -579,7 +638,7 @@ export function Editor({
   }
   function polish(q) {
     run('正在更新曲面', async (progress, signal) => {
-      if (q !== -1 && q !== 1 && !model.levels[q]) {
+      if (q !== -1 && q !== importQuality(model) && !model.levels[q]) {
         const data = await parse(model.source, q, progress, signal, !!model.progressive)
         if (
           data.meshes.length !== model.meshes.length ||
@@ -1204,7 +1263,16 @@ export function Editor({
                       <select
                         value={chosen[0].material}
                         onChange={(e) =>
-                          edit(selected, { material: e.target.value, opacity: undefined }, '修改材质')
+                          edit(
+                            selected,
+                            {
+                              material: e.target.value,
+                              opacity: undefined,
+                              metalness: undefined,
+                              roughness: undefined,
+                            },
+                            '修改材质',
+                          )
                         }
                       >
                         {Object.keys(materials).map((m) => (
@@ -1212,41 +1280,7 @@ export function Editor({
                         ))}
                       </select>
                     </label>
-                    <div className="opacity-field">
-                      <div className="row">
-                        <label htmlFor="transparency">透明度</label>
-                        <span>{mixed ? '多种值' : percent + '%'}</span>
-                      </div>
-                      <input
-                        id="transparency"
-                        type="range"
-                        min="0"
-                        max="100"
-                        step="1"
-                        value={percent}
-                        aria-valuetext={mixed ? '多种值' : percent + '%'}
-                        onPointerDown={(e) => {
-                          if (e.button === 0) {
-                            sliding.current = true
-                            e.currentTarget.setPointerCapture(e.pointerId)
-                          }
-                        }}
-                        onChange={(e) => {
-                          const value = e.currentTarget.valueAsNumber
-                          if (sliding.current) setOpacity((100 - value) / 100)
-                          else applyOpacity(value)
-                        }}
-                        onPointerUp={(e) => {
-                          if (sliding.current && opacity !== null)
-                            applyOpacity(e.currentTarget.valueAsNumber)
-                          sliding.current = false
-                        }}
-                        onLostPointerCapture={() => {
-                          sliding.current = false
-                          setOpacity(null)
-                        }}
-                      />
-                    </div>
+                    {surfaceFields.map(surfaceSlider)}
                   </>
                 )}
                 {chosen.length > 0 && (

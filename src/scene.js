@@ -1,11 +1,11 @@
 import { align, bindNavigation } from './navigation.js'
 import { createSectionGuide, sectionPlanes } from './section.js'
-import { createBatches } from './batches'
+import { batchKey, createBatches } from './batches'
 import * as T from 'three'
 import { FreeOrbitControls } from './free-orbit.js'
 import { createLighting } from './lighting.js'
 import { createViewAxes } from './view-axes.js'
-import { geometry, materials, opacityOf, parts, boundaries, faceAt, faceKey } from './model'
+import { geometry, materialValue, surfaceOf, parts, boundaries, faceAt, faceKey } from './model'
 
 const V = T.Vector3
 const sizeOf = (box) => box.getSize(new V()).length() || 1
@@ -254,7 +254,10 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
       } else {
         const mat = o.userData.surface
         o.material = mat
-        const opacity = selected.has(id) && state.opacity != null ? state.opacity : opacityOf(node)
+        const preview = selected.has(id) ? state.surfacePreview : null
+        const opacity = preview?.opacity ?? materialValue(node, 'opacity')
+        mat.metalness = preview?.metalness ?? materialValue(node, 'metalness')
+        mat.roughness = preview?.roughness ?? materialValue(node, 'roughness')
         // Tint selection without replacing the material being edited.
         mat.color.set(mark ? highlight : node.color)
         mat.emissive.set(highlight || 0)
@@ -344,7 +347,8 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
     for (const node of parts(state.nodes)) {
       ids.add(node.id)
       let obj = objects.get(node.id)
-      if (obj?.userData.node.material !== node.material) rebuild = true
+      const previous = obj?.userData.node
+      if (!previous || (previous !== node && batchKey(previous) !== batchKey(node))) rebuild = true
       if (obj && obj.userData.node.edits !== node.edits) {
         rebuild = true
         obj.traverse(dispose)
@@ -368,7 +372,7 @@ export function createScene(host, model, onPick, onStats, onView = () => {}) {
         objects.set(node.id, obj)
       }
       if (obj.userData.node?.material !== node.material)
-        obj.userData.surface.setValues(materials[node.material])
+        obj.userData.surface.setValues(surfaceOf(node))
       obj.userData.node = node
       if (!model.source && state.drawCount != null) obj.geometry.setDrawRange(0, state.drawCount)
     }

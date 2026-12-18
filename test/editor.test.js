@@ -36,7 +36,7 @@ async function parse(name, quality = 1) {
   await context.self.onmessage({ data: { source, quality } })
   assert(!data.error, data.error)
   assert.equal(data.meshes.length, labels.length)
-  const model = { ...data, source, levels: {} },
+  const model = { ...data, source, quality, levels: {} },
     nodes = structure(data, labels, name + '.step')
   const objects = new Map(parts(nodes).map((n) => [n.id, { geometry: geometry(model, n) }]))
   return { model, nodes, objects }
@@ -82,6 +82,29 @@ test('Per-face tessellation and removal keep source face IDs stable', async () =
   assert(boundaries(g).index.count > 0)
   assert.deepEqual(mesh.t, before)
 })
+test('Nonstandard imports use their own base mesh while other faces can return to standard', async () => {
+  const coarse = (await parse('planet', 0)).model
+  const fine = (await parse('planet', 2)).model
+  const best = (await parse('planet', 3)).model
+  const counts = [coarse, model, fine, best].map((m) =>
+    m.meshes.reduce((total, mesh) => total + mesh.t.length, 0),
+  )
+  assert(counts.every((n, i) => !i || n > counts[i - 1]))
+  const part = parts(nodes)[0]
+  for (const source of [coarse, fine]) {
+    source.levels[1] = model.meshes
+    const base = source.meshes[0]
+    const standard = model.meshes[0]
+    const size = (face) => face.last - face.first + 1
+    const face = base.faces.findIndex((f, i) => size(f) !== size(standard.faces[i]))
+    assert(face >= 0)
+    const edited = geometry(source, { ...part, edits: { [face]: 1 } })
+    const expected = base.t.length / 3 - size(base.faces[face]) + size(standard.faces[face])
+    assert.equal(edited.index.count / 3, expected)
+    const reset = geometry(source, { ...part, edits: { [face]: source.quality } })
+    assert.equal(reset.index.count, base.t.length)
+  }
+})
 test('STEP subset round-trips through OCCT with the retained B-reps', async () => {
   const subset = nodes.filter((n) => n.mesh == null || n.mesh < 26)
   const blob = await exportModel('STEP', model, subset, objects)
@@ -116,6 +139,7 @@ test('GLB decodes with or without Meshopt, retaining hierarchy and materials', a
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
   const presets = Object.keys(materials)
   const edited = nodes.map((n) => {
+    if (n.mesh === 4) return { ...n, metalness: 0, roughness: 0.825 }
     if (n.mesh === 0) return { ...n, opacity: 0.4 }
     if (n.mesh > 0 && n.mesh < presets.length) return { ...n, material: presets[n.mesh] }
     return n
@@ -133,6 +157,8 @@ test('GLB decodes with or without Meshopt, retaining hierarchy and materials', a
     assert.equal(meshes[0].material.metalness, 0.76)
     assert.equal(meshes[0].material.opacity, 0.4)
     assert.equal(meshes[0].material.transparent, true)
+    assert.equal(meshes[4].material.metalness, 0)
+    assert.equal(meshes[4].material.roughness, 0.825)
     for (const [index, kind] of presets.entries()) {
       const mat = meshes[index].material
       const preset = materials[kind]

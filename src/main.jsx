@@ -24,7 +24,7 @@ import { version } from '../package.json'
 import { load, samples } from './load'
 import { recent, restore, deleteCachedModel, readBackground, saveBackground } from './storage'
 import { formatSize } from './usage.js'
-import { fmt, structure } from './model'
+import { fmt, structure, qualityNames, importQuality } from './model'
 import logo from './logo.svg'
 import './style.css'
 
@@ -139,7 +139,14 @@ function DeleteDialog({ card, close, remove }) {
   )
 }
 
-function Launch({ open, guide, records, imageSize, remove }) {
+const qualityHints = [
+  '适合快速预览大模型',
+  '平衡速度和细节',
+  '曲面更平滑',
+  '细节最多，耗时和内存占用较高',
+]
+
+function Launch({ open, guide, records, imageSize, remove, quality, setQuality }) {
   const [deleting, setDeleting] = useState(null)
   const total = records.reduce((sum, card) => sum + (card.bytes ?? 0), imageSize)
   const picker = useRef(),
@@ -181,8 +188,25 @@ function Launch({ open, guide, records, imageSize, remove }) {
       </header>
       <main>
         <div className="intro">
-          <h1>打开模型</h1>
-          <p>导入 STEP 文件，开始编辑与轻量化</p>
+          <div>
+            <h1>打开模型</h1>
+            <p>导入 STEP 文件，开始编辑与轻量化</p>
+          </div>
+          <div className="import-quality" role="group" aria-label="导入质量">
+            <span>导入质量</span>
+            <div>
+              {qualityNames.map((name, index) => (
+                <button
+                  key={name}
+                  aria-pressed={quality === index}
+                  onClick={() => setQuality(index)}
+                  title={qualityHints[index]}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
         <div className="launch-grid">
           <div className="import">
@@ -300,6 +324,7 @@ function Launch({ open, guide, records, imageSize, remove }) {
                       hour: '2-digit',
                       minute: '2-digit',
                     })}
+                    {' · ' + qualityNames[importQuality(r)]}
                   </small>
                 </button>
                 <button
@@ -354,6 +379,7 @@ function Guide({ close, profile }) {
         打开模型
       </h3>
       <p>
+        先在启动页选择导入质量，默认「标准」。大模型可用「粗略」快速预览，「精细」和「极致」使曲面更平滑，也会增加内存占用。
         拖入 STEP / STP
         文件，或粘贴允许跨域下载的直链。点击示例可以直接体验。项目自动保存在本浏览器中，不按数量清理。点击「最近编辑」卡片上的垃圾桶可删除该模型的缓存和编辑历史，原始文件不受影响。
       </p>
@@ -401,9 +427,12 @@ function Guide({ close, profile }) {
         修剪与导出
       </h3>
       <p>
-        双击树节点改名，拖到装配体调整层级。选中零件后可在属性中切换材质，对比反光效果。透明度为 0%
-        时完全不透明，100% 时完全透明。GLB
-        保留材质和透明度。留壳和去壳根据外部可见性筛选，去零按尺寸筛选。预览时按 Shift
+        双击树节点改名，拖到装配体调整层级。选中零件后可在属性中调整金属度、粗糙度和透明度。
+        金属度越高，反射越接近金属。粗糙度越低，高光越集中。透明度为 100% 时完全透明。
+        更换材质会套用新预设的默认值。GLB 保留这些参数。
+      </p>
+      <p>
+        留壳和去壳根据外部可见性筛选，去零按尺寸筛选。预览时按 Shift
         点选可排除误选。修面可删除面或更改网格精度，删面不会自动补洞。仅导出可见零件，剖切只影响预览。
       </p>
       <h3>
@@ -466,7 +495,7 @@ function ImportPreview({ meshes, drawCount, lighting, profile, inputMode }) {
   return <div className="import-preview" ref={host} aria-label="已导入零件预览" />
 }
 
-function Progress({ busy, cancel, lighting, profile, inputMode }) {
+function Progress({ busy, cancel, lighting, profile, inputMode, quality }) {
   const { title, value, stats, stage, started, preview, drawCount, importing } = busy
   const dialog = useRef()
   useEffect(() => {
@@ -501,6 +530,7 @@ function Progress({ busy, cancel, lighting, profile, inputMode }) {
           <LoaderCircle className="spin" size={18} />
           <strong id="job-title" aria-live="polite">
             {stage || title}
+            {importing && ' · ' + qualityNames[quality]}
           </strong>
           <span>
             {stats && Math.round(value) + '% · '}
@@ -531,6 +561,7 @@ function Progress({ busy, cancel, lighting, profile, inputMode }) {
 }
 
 function App() {
+  const [quality, setQuality] = useState(1)
   const [profile, setProfile] = usePreference('profile', Object.keys(profiles))
   const [inputMode, setInputMode] = usePreference('navigation', ['auto', 'trackpad', 'mouse'])
   const [lighting, setLighting] = usePreference('lighting', [
@@ -602,7 +633,7 @@ function App() {
       input.restore ? '正在恢复模型' : '正在读取文件',
       async (progress, signal) => {
         const [data, { Editor }] = await Promise.all([
-          input.restore ? restore(input.restore) : load(input, progress, signal),
+          input.restore ? restore(input.restore) : load(input, progress, signal, quality),
           import('./editor'),
           // Fetch the preview entry before the first mesh arrives. A cold
           // network request at that point can outlast the entire preview.
@@ -632,11 +663,20 @@ function App() {
           home={() => setProject(null)}
         />
       ) : (
-        <Launch imageSize={imageSize} open={open} records={records} remove={remove} {...common} />
+        <Launch
+          imageSize={imageSize}
+          open={open}
+          records={records}
+          remove={remove}
+          quality={quality}
+          setQuality={setQuality}
+          {...common}
+        />
       )}
       {help && <Guide profile={profile} close={() => setHelp(false)} />}
       {busy && (
         <Progress
+          quality={quality}
           lighting={lighting}
           profile={profile}
           inputMode={inputMode}

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { materials } from './model.js'
+import { materialValue, surfaceOf } from './model.js'
 
 // OCCT returns world coordinates. Reuse only meshes whose entire vertex and
 // normal arrays agree under a rigid transform, including triangle winding.
@@ -50,6 +50,12 @@ function group(objects) {
   return { shapes, instances }
 }
 
+// A batch shares one physical material. Only the color varies per instance.
+export function batchKey(node) {
+  if (materialValue(node, 'opacity') < 1) return null
+  return [node.material, materialValue(node, 'metalness'), materialValue(node, 'roughness')].join(':')
+}
+
 export function createBatches(scene, objects, draw) {
   const groups = new Map(),
     entries = new Map(),
@@ -61,8 +67,8 @@ export function createBatches(scene, objects, draw) {
   const dense = candidates.reduce((sum, o) => sum + o.geometry.index.count, 0) > 750000
   if (candidates.length < 48 && !dense) return
   for (const o of candidates) {
-    const kind = o.userData.node.material
-    if (materials[kind].opacity < 1) continue
+    const kind = batchKey(o.userData.node)
+    if (kind == null) continue
     if (!groups.has(kind)) groups.set(kind, [])
     groups.get(kind).push(o)
   }
@@ -70,7 +76,7 @@ export function createBatches(scene, objects, draw) {
     const verts = shapes.reduce((sum, g) => sum + g.attributes.position.count, 0)
     const count = shapes.reduce((sum, g) => sum + g.index.count, 0)
     const material = new T.MeshPhysicalMaterial({
-      ...materials[instances[0].object.userData.node.material],
+      ...surfaceOf(instances[0].object.userData.node),
       side: T.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: 1,

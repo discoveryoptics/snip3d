@@ -109,7 +109,7 @@ export async function parse(source, quality, progress, signal, progressive = tru
     if (inline) for (const url of urls.values()) URL.revokeObjectURL(url)
   }
 }
-export async function load(input, progress, signal) {
+export async function load(input, progress, signal, quality = 1) {
   let name, source, labels
   if (input instanceof File) {
     if (!/\.ste?p$/i.test(input.name)) throw Error('请选择 .step 或 .stp 文件')
@@ -133,12 +133,13 @@ export async function load(input, progress, signal) {
   progress(15)
   if (!new TextDecoder().decode(source.slice(0, 4096)).includes('ISO-10303-21'))
     throw Error('未识别到 STEP 文件头，请检查文件或链接。')
-  const data = await parse(source, 1, progress, signal)
+  const data = await parse(source, quality, progress, signal)
   const nodes = structure(data, labels, name)
   return {
     model: {
       id: crypto.randomUUID?.() || crypto.getRandomValues(new Uint32Array(4)).join('-'),
       source,
+      quality,
       progressive: true,
       name,
       meshes: data.meshes,

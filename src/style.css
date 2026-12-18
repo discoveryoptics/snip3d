@@ -187,9 +187,43 @@ header {
   margin: auto;
   padding: clamp(36px, 6vh, 80px) 0;
 }
+.intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 26px;
+}
 .intro p {
-  margin: 7px 0 26px;
+  margin-top: 7px;
   font-size: 15px;
+}
+.import-quality,
+.import-quality > div {
+  display: flex;
+  align-items: center;
+}
+.import-quality {
+  gap: 12px;
+  color: #b8c1cb;
+  font-size: 13px;
+}
+.import-quality > div {
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #15191f;
+}
+.import-quality button {
+  padding: 7px clamp(9px, 1.4vw, 17px);
+  color: inherit;
+  font-size: 13px;
+}
+.import-quality button[aria-pressed='true'] {
+  color: var(--accent);
+  background: #234139;
+  font-weight: 600;
 }
 .launch-grid {
   display: grid;
@@ -516,7 +550,7 @@ progress {
   .empty {
     height: 82px;
   }
-  .intro p {
+  .intro {
     margin-bottom: 18px;
   }
 }

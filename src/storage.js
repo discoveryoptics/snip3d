@@ -69,6 +69,7 @@ function pack(model) {
   const record = {
     id: model.id,
     name: model.name,
+    quality: model.quality,
     progressive: model.progressive,
     sourceSize: model.source.byteLength,
     meshes: model.meshes.map(describe),
@@ -90,7 +91,7 @@ async function unpack(record, blob) {
       m.n = new Float32Array(buffer, ...m.n)
       m.t = new Uint32Array(buffer, ...m.t)
     }
-  return { id, name, source, meshes, levels, progressive: record.progressive }
+  return { id, name, source, meshes, levels, quality: record.quality, progressive: record.progressive }
 }
 
 async function directory() {
@@ -182,7 +183,7 @@ async function persist(model, history, thumbnail, triangles, full) {
       try {
         const cards = tx.objectStore('recents')
         function putCard(record) {
-          const card = { id, name, time: Date.now(), thumbnail, triangles }
+          const card = { id, name, quality: model.quality, time: Date.now(), thumbnail, triangles }
           card.bytes = cacheSize(record, history, card)
           cards.put(card, id)
         }
